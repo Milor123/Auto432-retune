@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "auto432"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nih_plug",
  "rustfft",

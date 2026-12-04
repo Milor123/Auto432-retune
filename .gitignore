@@ -1,0 +1,12 @@
+# Rust
+/target/
+
+# Python tooling
+.venv/
+__pycache__/
+*.pyc
+
+# Scratch / local notes, never published
+/Gemini-Ayudandome.md
+/INFORME-para-Gemini.md
+/*.wav

@@ -1,0 +1,33 @@
+[package]
+name = "auto432"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "VST3 plugin that retunes music to 432 Hz, but only when the source is sharper than that"
+repository = "https://github.com/Milor123/Auto432-retune"
+keywords = ["vst3", "audio", "plugin", "432hz", "tuning"]
+categories = ["multimedia::audio"]
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+# nih_plug is not published on crates.io, it is consumed as a git dependency.
+# Pinned to a known-good commit for reproducible builds.
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false, features = ["vst3", "assert_process_allocs"] }
+rustfft = "6.2"
+
+[dev-dependencies]
+# Integration tests are separate crates, so they need their own handle on the FFT used to measure
+# the rendered audio.
+rustfft = "6.2"
+
+[workspace]
+members = ["xtask"]
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+# The plugin runs inside the Windows audio service; an abort-on-alloc assertion is a debug-only
+# check, so release keeps panic unwinding disabled for the smallest, safest artifact.
+panic = "abort"

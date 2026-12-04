@@ -1,0 +1,27 @@
+{
+  "Factory Info": {
+    "Vendor": "Clonitaditos",
+    "URL": "https://github.com/Clonitaditos",
+    "E-Mail": "",
+    "Flags": {
+      "Unicode": true
+    }
+  },
+  "Classes": [
+    {
+      "CID": "436C6F6E6974616469746F7334333258",
+      "Category": "Audio Module Class",
+      "Name": "Auto432",
+      "Vendor": "Clonitaditos",
+      "Version": "0.1.0",
+      "SDKVersion": "VST 3.6.14",
+      "Sub Categories": [
+        "Fx",
+        "Tools"
+      ],
+      "Class Flags": 0,
+      "Cardinality": 4294967295,
+      "Snapshots": []
+    }
+  ]
+}

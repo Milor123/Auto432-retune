@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Auto432 retune: retunes music to 432 Hz only when the source is sharper">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="55%" stop-color="#111a33"/>
+      <stop offset="100%" stop-color="#0a1a18"/>
+    </linearGradient>
+
+    <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#67e8f9"/>
+      <stop offset="55%" stop-color="#a5f3fc"/>
+      <stop offset="100%" stop-color="#6ee7b7"/>
+    </linearGradient>
+
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.15"/>
+      <stop offset="45%" stop-color="#22d3ee" stop-opacity="0.95"/>
+      <stop offset="70%" stop-color="#6ee7b7" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#6ee7b7" stop-opacity="0.12"/>
+    </linearGradient>
+
+    <linearGradient id="glowline" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00000000"/>
+      <stop offset="35%" stop-color="#22d3ee" stop-opacity="0.55"/>
+      <stop offset="65%" stop-color="#6ee7b7" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#00000000"/>
+    </linearGradient>
+
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="320" fill="url(#bg)"/>
+
+  <!-- Faint reference grid, as in an analyser -->
+  <g stroke="#22d3ee" stroke-opacity="0.06" stroke-width="1">
+    <path d="M0 80 H1200 M0 140 H1200 M0 200 H1200 M0 260 H1200"/>
+    <path d="M150 0 V320 M300 0 V320 M450 0 V320 M600 0 V320 M750 0 V320 M900 0 V320 M1050 0 V320"/>
+  </g>
+
+  <!-- Spectral partials, upper right, clear of the text block -->
+  <g fill="url(#wave)" filter="url(#soft)">
+    <rect x="792" y="112" width="5" height="22" rx="2"/>
+    <rect x="826" y="96" width="5" height="38" rx="2"/>
+    <rect x="864" y="122" width="4" height="14" rx="2"/>
+    <rect x="896" y="84" width="5" height="48" rx="2"/>
+    <rect x="934" y="116" width="4" height="20" rx="2"/>
+    <rect x="966" y="102" width="4" height="32" rx="2"/>
+    <rect x="1002" y="126" width="4" height="10" rx="2"/>
+    <rect x="1034" y="108" width="3" height="24" rx="1.5"/>
+    <rect x="1068" y="94" width="3" height="38" rx="1.5"/>
+    <rect x="1100" y="120" width="3" height="14" rx="1.5"/>
+    <rect x="1132" y="106" width="3" height="26" rx="1.5"/>
+    <rect x="1162" y="116" width="3" height="16" rx="1.5"/>
+  </g>
+
+  <!-- Centreline -->
+  <rect x="760" y="122" width="440" height="1.5" fill="url(#glowline)"/>
+
+  <!-- Title -->
+  <text x="72" y="132" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif"
+        font-size="76" font-weight="700" letter-spacing="-1.5" fill="url(#title)">Auto432</text>
+
+  <!-- Tagline -->
+  <text x="75" y="176" font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif"
+        font-size="24" fill="#cbd5e1">Retunes music to 432 Hz — only when the source is sharper.</text>
+
+  <!-- Definition strip -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17">
+    <text x="75" y="228" fill="#22d3ee">428–435 Hz</text>
+    <text x="205" y="228" fill="#64748b">left untouched</text>
+
+    <text x="75" y="262" fill="#6ee7b7">436–447 Hz</text>
+    <text x="205" y="262" fill="#64748b">retuned down</text>
+
+    <text x="75" y="296" fill="#94a3b8">speech / noise</text>
+    <text x="205" y="296" fill="#64748b">bypassed</text>
+  </g>
+
+  <!-- 432 marker -->
+  <g>
+    <circle cx="1112" cy="270" r="34" fill="none" stroke="#6ee7b7" stroke-opacity="0.35" stroke-width="1.5"/>
+    <text x="1112" y="266" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="17" fill="#6ee7b7">A4</text>
+    <text x="1112" y="287" text-anchor="middle"
+          font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="15" font-weight="700" fill="#a5f3fc">432</text>
+  </g>
+</svg>

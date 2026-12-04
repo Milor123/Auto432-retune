@@ -1,202 +1,204 @@
-# Diseño técnico
+# Technical design
 
-Este documento explica cómo funciona el estimador de afinación y por qué está construido así. Es la
-parte densa del proyecto; el [README](../README.md) cubre lo que necesita quien sólo quiere usarlo.
+**English** · [Español](TECHNICAL.es.md)
 
-## El problema
+This document explains how the tuning estimator works and why it is built the way it is. It is the
+dense part of the project; the [README](../README.md) covers what someone who just wants to use it
+needs.
 
-Hay que estimar una sola cosa: **a qué frecuencia está afinada la música que suena**.
+## The problem
 
-Suena simple y no lo es, por tres motivos que aparecieron durante el desarrollo:
+There is one thing to estimate: **which frequency the music that is playing is tuned to**.
 
-1. **La música no es un seno.** Es un conjunto de parciales: la fundamental de cada nota más sus
-   armónicos, varias notas a la vez, más percusión y ruido.
-2. **El temperamento encierra una ambigüedad.** En 12-TET la octava son 12 semitonos iguales, y una
-   desviación de +50 cents de una nota es indistinguible de −50 cents de la siguiente. Un A4 de 418 Hz
-   y uno de 442.85 Hz generan **exactamente las mismas frecuencias**, en las mismas posiciones. No es
-   un defecto numérico: son la misma señal física.
-3. **El vibrato y la voz mueven la afinación** mientras se mide, así que un promedio lineal se sesga.
+That sounds simple and is not, for three reasons that surfaced during development:
 
-## La estimación
+1. **Music is not a sine.** It is a set of partials: each note's fundamental plus its harmonics,
+   several notes at once, plus percussion and noise.
+2. **The temperament contains an ambiguity.** In 12-TET an octave is twelve equal semitones, and a
+   deviation of +50 cents from one note is indistinguishable from −50 cents of the next. An A4 of
+   418 Hz and one of 442.85 Hz produce **exactly the same frequencies**, at the same positions. This
+   is not a numerical defect: they are the same physical signal.
+3. **Vibrato and speech move the tuning** while it is being measured, so a linear average is biased.
 
-### Referencia centrada en 438 Hz
+## The estimate
 
-Cada parcial se expresa como una desviación en cents respecto de `REF_CENTER_HZ = 438.0`.
+### Reference centred on 438 Hz
 
-El dominio de una medida circular de ±50 cents abarca exactamente un semitono. Centrarlo en 440 Hz
-dejaría el rango útil en `[427.5, 452.9]`, con 432 Hz casi al borde. Centrarlo en 438 Hz da
-**`[425.53, 450.83]`**, que contiene holgado todo el rango operativo.
+Each partial is expressed as a deviation in cents from `REF_CENTER_HZ = 438.0`.
+
+A circular measure of ±50 cents spans exactly one semitone. Centring it on 440 Hz would leave the
+useful range at `[427.5, 452.9]`, with 432 Hz almost at the edge. Centring on 438 Hz gives
+**`[425.53, 450.83]`**, which comfortably contains the whole operating range.
 
 ```
 428 Hz → −40.0 c      440 Hz → +7.9 c       447 Hz → +35.5 c
 432 Hz → −23.9 c      442 Hz → +15.7 c      450 Hz → +46.8 c
 ```
 
-### Estadística circular sobre los parciales
+### Circular statistics over the partials
 
-No hay histograma de desviaciones ni búsqueda de hipótesis. Por cada hop con contenido tonal:
+There is no deviation histogram and no hypothesis search. For each hop with tonal content:
 
 ```
-por cada parcial (freq, peso):
-    cents = envolver(1200 * log2(freq / 438.0))        // en [−50, +50]
+for each partial (freq, weight):
+    cents = wrap(1200 * log2(freq / 438.0))            // into [−50, +50]
     θ     = cents * 2π/100
-    c += peso * cos(θ);  s += peso * sin(θ);  w += peso
+    c += weight * cos(θ);  s += weight * sin(θ);  w += weight
 
-fasor del hop = (c/w, s/w)                              // magnitud ≤ 1
+hop phasor = (c/w, s/w)                                // magnitude ≤ 1
 ```
 
-Ese fasor se acumula en el tiempo con una EMA de 0.85 s. La **concentración** resultante es el
-estadístico R de Rayleigh: 0 para una distribución uniforme, tendiendo a 1 para un pico único.
+That phasor accumulates over time with a 0.85 s EMA. The resulting **concentration** is Rayleigh's R
+statistic: 0 for a uniform distribution, approaching 1 for a single peak.
 
 ```
-r_time     = |EMA(fasor)| / EMA(peso)        → confianza
-centro     = atan2(EMA_s, EMA_c)             → desviación media
-A4         = 438.0 * 2^(centro/1200)
+r_time     = |EMA(phasor)| / EMA(weight)     → confidence
+centre     = atan2(EMA_s, EMA_c)             → mean deviation
+A4         = 438.0 * 2^(centre/1200)
 ```
 
-La media circular es correcta bajo vibrato porque las dos jorobas de la distribución quedan simétricas
-respecto del centro que se está cantando, así que su promedio devuelve el centro.
+The circular mean is correct under vibrato because the two lobes of the distribution sit
+symmetrically about the centre being sung, so their average returns that centre.
 
-### Bloqueo
+### Locking
 
-Con ~1.1 s de material tonal se fija `locked_a4`, acumulando los fasores **en forma plana** (sin
-decaimiento) para que cada ciclo del vibrato pese igual. Si `r_lock` no supera `confidence_thresh`, se
-descarta y se sigue en bypass.
+With ~1.1 s of tonal material `locked_a4` is fixed, accumulating the phasors **flatly** (no decay) so
+every cycle of the vibrato weighs the same. If `r_lock` does not exceed `confidence_thresh`, it is
+discarded and the plugin stays in bypass.
 
-Ya bloqueado, una deriva menor a 6 cents se sigue suavemente; un cambio estable mayor dispara un
-re-bloqueo a los 1.4 s, también promediando.
+Once locked, a drift under 6 cents is tracked smoothly; a stable change beyond that triggers a
+re-lock after 1.4 s, also by averaging.
 
-## Selección de parciales
+## Partial selection
 
-Esta etapa es donde estaba la mayor parte del problema, y donde se concentraron las correcciones.
+This stage held most of the problem, and is where the corrections concentrated.
 
-### Ventana Blackman-Harris de 4 términos
+### Four-term Blackman-Harris window
 
-Hann deja los lóbulos laterales en −31.5 dB. Con magnitudes tan chicas cerca del piso, los microlóbulos
-numéricos superaban el test de saliencia y entraban como parciales: un **seno puro reportaba 93
-parciales**, 92 de ellos ruido de coma flotante.
+Hann leaves sidelobes at −31.5 dB. With magnitudes that small near the floor, numerical microlobes
+passed the salience test and entered as partials: a **pure sine reported 93 partials**, 92 of them
+floating-point noise.
 
-Blackman-Harris los baja a **−92 dB**, lo que elimina el problema en origen. Además acorta el ancho
-temporal efectivo de 85 ms a ~61 ms, lo que también ayuda con el vibrato.
+Blackman-Harris brings them to **−92 dB**, which removes the problem at the source. It also shortens
+the effective time width from 85 ms to ~61 ms, which additionally helps with vibrato.
 
-### Compuerta absoluta
+### Absolute gate
 
-Antes de evaluar saliencia, se descarta todo pico por debajo de `max_mag * 0.01` (−40 dB del parcial
-más fuerte) o de `1e-3`. El test de saliencia es una **ratio**, y una ratio sobre magnitudes
-casi-cero puede ser alta. La compuerta absoluta no.
+Before evaluating salience, any peak below `max_mag * 0.01` (−40 dB from the strongest partial) or
+below `1e-3` is discarded. The salience test is a **ratio**, and a ratio over near-zero magnitudes
+can be high. The absolute gate is not.
 
-### Piso de ruido por percentil 40
+### 40th-percentile noise floor
 
-El piso local se calcula sobre los 26 bins que rodean al pico, salteando 3 bins de guarda a cada lado
-para no capturar el lóbulo principal. De esos 26 valores se toma el **percentil 40**.
+The local floor is computed over the 26 bins surrounding the peak, skipping 3 guard bins on each side
+so the mainlobe is not captured. The **40th percentile** of those 26 values is taken.
 
-La elección del percentil, y no del promedio, es deliberada: en un acorde de tríada mayor sobre 440 Hz,
-la tercera está a ~110 Hz de la fundamental y la quinta a ~220 Hz — con un bin de 5.86 Hz, la vecina cae
-**dentro** de cualquier ventana de ±13 bins y arrastra un promedio hacia arriba. Un percentil sigue
-midiendo el piso real aunque haya varios parciales adentro.
+Choosing a percentile rather than a mean is deliberate: in a major triad on 440 Hz the third sits
+~110 Hz from the root and the fifth ~220 Hz — with a 5.86 Hz bin, the neighbour falls **inside** any
+±13 bin window and drags a mean upward. A percentile keeps measuring the real floor even with several
+partials inside.
 
-Medido: con promedio, un acorde de 440 daba **62 picos y sólo 5 pasaban** (se perdían la tercera y la
-quinta, justo la información que distingue un acorde de una nota sola). Con percentil 40 pasan **10**,
-que son los tres tonos del acorde con sus armónicos.
+Measured: with a mean, a 440 Hz chord gave **62 peaks and only 5 passed** (losing the third and the
+fifth — exactly the information that distinguishes a chord from a single note). With the 40th
+percentile **10** pass, which is the three chord tones plus their harmonics.
 
-### Sin filtro de armónicos
+### No harmonic filter
 
-Los armónicos **no** se descartan. Entre 400 y 2400 Hz tienen 2×–5× mejor resolución en cents que la
-fundamental, así que aportan precisión. Para que una nota sola no domine el conjunto, el peso se
-comprime con `sqrt(mag / max_mag)`.
+Harmonics are **not** discarded. Between 400 and 2400 Hz they have 2×–5× better resolution in cents
+than the fundamental, so they add precision. To stop one loud note from dominating, the weight is
+compressed with `sqrt(mag / max_mag)`.
 
-Se conservan los 32 parciales más fuertes.
+The 32 strongest partials are kept.
 
-### Compuerta de tonalidad por hop
+### Per-hop tonal gate
 
-Una compuerta adicional separa música de ruido antes de que el hop entre al acumulador:
+A further gate separates music from noise before the hop enters the accumulator:
 
 ```
-tonal_ratio = Σ(mag[k−1]² + mag[k]² + mag[k+1]²) de los picos  /  Σ mag² de la banda 130–2400 Hz
+tonal_ratio = Σ(mag[k−1]² + mag[k]² + mag[k+1]²) over the peaks  /  Σ mag² over 130–2400 Hz
 ```
 
-Si `tonal_ratio < 0.15` o no hay parciales, el hop es no tonal y no aporta.
+If `tonal_ratio < 0.15` or there are no partials, the hop is non-tonal and contributes nothing.
 
-## Decisión de actuar
+## The decision to act
 
-Un único punto, `apply_lock_decision()`, decide si el shifter corre. Todos los caminos de
-`analyze_hop()` pasan por ahí, así que ninguna rama puede dejar el shifter encendido por descuido.
+A single point, `apply_lock_decision()`, decides whether the shifter runs. Every path out of
+`analyze_hop()` goes through it, so no branch can leave the shifter engaged by accident.
 
 ```rust
-si locked_a4 es None                        → bypass
-si a4 > target + deadzone
-   && min_detect <= a4 <= max_detect        → activar, ratio = (target/a4).clamp(0.92, 1.0)
-si no                                       → bypass
+if locked_a4 is None                        → bypass
+if a4 > target + deadzone
+   && min_detect <= a4 <= max_detect        → engage, ratio = (target/a4).clamp(0.92, 1.0)
+otherwise                                   → bypass
 ```
 
-El `clamp(0.92, 1.0)` es una **guarda de dirección**: el ratio nunca puede superar 1.0, así que el
-plugin sólo puede bajar el tono, jamás subirlo. Es imposible que suba la afinación de algo.
+The `clamp(0.92, 1.0)` is a **direction guard**: the ratio can never exceed 1.0, so the plugin can
+only lower pitch, never raise it. It is impossible for it to sharpen anything.
 
-## Restricciones de tiempo real
+## Real-time constraints
 
-El plugin corre dentro de `audiodg.exe` vía Equalizer APO, en el servicio de audio de Windows. Eso
-impone:
+The plugin runs inside `audiodg.exe` through Equalizer APO, in Windows' audio service. That imposes:
 
-- **Cero asignaciones en `process_sample()` y `analyze_hop()`.** Todos los buffers son campos
-  pre-dimensionados; el percentil ordena un array de 26 `f32` en el stack.
-- **Sin suponer tamaño de bloque fijo.** El host entrega bloques variables, no potencias de 2.
-- **Sin GUI.** El plugin es headless; los parámetros se exponen por la interfaz nativa del host.
+- **Zero allocation in `process_sample()` and `analyze_hop()`.** All buffers are pre-sized fields;
+  the percentile sorts a 26-element `f32` array on the stack.
+- **No assumption of a fixed block size.** The host hands out variable blocks, not powers of two.
+- **No GUI.** The plugin is headless; parameters are exposed through the host's native interface.
 
-Verificado compilando con la feature `assert_process_allocs` de nih-plug, que aborta si hay una
-asignación dentro de `process()`.
+Verified by building with nih-plug's `assert_process_allocs` feature, which aborts on an allocation
+inside `process()`.
 
-## Defectos encontrados y corregidos
+## Defects found and fixed
 
-Se listan porque cada uno costó una ronda de medición y son fáciles de reintroducir.
+Listed because each cost a measurement round and all are easy to reintroduce.
 
-| Defecto | Síntoma medido | Corrección |
+| Defect | Measured symptom | Fix |
 | --- | --- | --- |
-| Confianza por masa cerca del bin máximo | Depende de la estadística de orden: ruido 0.15–0.30, sines 0.14. **El ruido ganaba a los tonos** | Reemplazada por concentración circular |
-| Rayleigh R sobre ventana de ±50 cents | Correcta en principio, pero su valor escala con el ancho angular: ensanchar la ventana la duplicó para ruido | Ventana fija y referencia centrada |
-| Búsqueda de A4 de 204 cents | La grilla 12-TET se repite cada 100: **442 Hz y 417.19 Hz empataban exacto** y ganaba el primero del bucle. `detects_442` fallaba | Dominio de ±50 cents, centrado en 438 Hz |
-| Pesos por saliencia (ratio) | En ruido, regularidades de 1 bin pesaban igual que un parcial real | Peso por exceso absoluto sobre el piso |
-| Leak en la ruta no tonal | Ruido con `confidence = 0.0` y `is_shifting = true` | Punto único de decisión |
-| Heap en el hilo de audio | `Vec::with_capacity()` dentro de `analyze_hop()`, 23 veces por segundo | Array fijo en el struct |
-| Promedio lineal de cents | Se sesgaba al cruzar el borde de ±50 | Acumulación como fasor circular |
+| Confidence by mass near the heaviest bin | Depends on order statistics: noise 0.15–0.30, sines 0.14. **Noise beat tones** | Replaced by circular concentration |
+| Rayleigh R over a ±50 cent window | Correct in principle, but its value scales with angular width: widening the window doubled noise's score | Fixed window with a centred reference |
+| A4 search spanning 204 cents | The 12-TET grid repeats every 100: **442 Hz and 417.19 Hz tied exactly** and the first in the loop won. `detects_442` failed | ±50 cent domain centred on 438 Hz |
+| Salience-based weights (a ratio) | In noise, 1-bin regularities weighed as much as a real partial | Weight by absolute excess over the floor |
+| Leak in the non-tonal path | Noise with `confidence = 0.0` and `is_shifting = true` | Single decision point |
+| Heap on the audio thread | `Vec::with_capacity()` inside `analyze_hop()`, 23 times per second | Fixed array in the struct |
+| Linear averaging of cents | Biased when crossing the ±50 boundary | Accumulation as a circular phasor |
 
-## Verificación
+## Verification
 
-13 tests en dos suites:
+13 tests in two suites:
 
-**`tests/detection.rs`** — comportamiento del motor: detección de 440 y 442, bypass de material ya
-en 432, rechazo de ruido blanco, passthrough bit a bit con `Bypass`, independencia del tamaño de bloque
-(64/480/512/441/1024) y —el que importa— que **el audio renderizado queda realmente en 432 Hz**, medido
-por FFT sobre la salida.
+**`tests/detection.rs`** — engine behaviour: detection at 440 and 442, bypass for material already at
+432, white-noise rejection, bit-exact passthrough under `Bypass`, independence from block size
+(64/480/512/441/1024) and — the one that matters — that **the rendered audio really lands on 432 Hz**,
+measured by FFT on the output.
 
-**`tests/safety.rs`** — la garantía que motiva el proyecto:
-- Material de 426 a 434.5 Hz nunca se desplaza.
-- Un track en 432 renderiza de vuelta en 432 (verificado por FFT).
-- La corrección aterriza en el target y nunca lo sobrepasa.
-- El vibrato no arrastra un track de 432 al rango de captura.
-- Un error de estimación no puede meter material grave dentro del rango.
+**`tests/safety.rs`** — the guarantee that motivates the project:
+- Material from 426 to 434.5 Hz is never shifted.
+- A 432 Hz track renders back at 432 (verified by FFT).
+- The correction lands on the target and never overshoots it.
+- Vibrato does not drag a 432 Hz track into the capture range.
+- An estimation error cannot pull low material into range.
 
-Mediciones de referencia (acorde temperado):
+Reference measurements (equal-tempered chord):
 
 ```
-A4 real → detectado  conf   acción
-432     → 431.6      0.95   bypass
-435     → 434.6      0.95   bypass
-436     → 435.6      0.95   −14 cents
-440     → 439.6      0.95   −30 cents
-444     → 443.6      0.95   −46 cents
-447     → 446.6      0.95   −58 cents
-448     → 447.6      0.95   bypass
+source A4 → detected  conf   action
+432       → 431.6     0.95   bypass
+435       → 434.6     0.95   bypass
+436       → 435.6     0.95   −14 cents
+440       → 439.6     0.95   −30 cents
+444       → 443.6     0.95   −46 cents
+447       → 446.6     0.95   −58 cents
+448       → 447.6     0.95   bypass
 
-ruido   →      —     0.00   bypass
-vibrato ±30c en 432 → 432.4  0.46  bypass
-vibrato ±30c en 440 → 440.4  0.43  −32 cents
+noise   →      —      0.00   bypass
+vibrato ±30c at 432 → 432.4  0.46  bypass
+vibrato ±30c at 440 → 440.4  0.43  −32 cents
 ```
 
-## Zonas que este diseño no cubre
+## Regions this design does not cover
 
-- **Menos de ~425.5 Hz**: la desviación se envuelve al otro extremo del círculo. Un A4 de 418 Hz se lee
-  como 442.7. Es una identidad del temperamento, no un bug; el piso de captura en 435 Hz mantiene ese
-  material a salvo en la práctica.
-- **Más de ~450.8 Hz**: mismo límite por el otro lado.
-- **Material sin parciales estables** (percusión pura, ruido, voz hablada): se detecta como no tonal y
-  pasa sin procesar. Es el comportamiento buscado.
+- **Below ~425.5 Hz**: the deviation wraps to the other end of the circle. An A4 of 418 Hz reads as
+  442.7. That is an identity of the temperament, not a bug; the 435 Hz capture floor keeps such
+  material safe in practice.
+- **Above ~450.8 Hz**: the same limit on the other side.
+- **Material with no stable partials** (pure percussion, noise, speech): detected as non-tonal and
+  passed through. That is the intended behaviour.

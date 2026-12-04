@@ -199,3 +199,14 @@ docs/                   this file and TECHNICAL.md
 - **`uv run` does not forward its child's stdout when it has no console.** The monitor's PowerShell
   wrapper therefore keeps a console window when running under `uv`, and only hides it for a direct
   interpreter.
+
+## Documentation languages
+
+Everything under `docs/` and the README are written in English, which is the project language. Two
+documents also have a Spanish translation, kept as secondary:
+
+- [`README.es.md`](../README.es.md) — Spanish README
+- [`TECHNICAL.es.md`](TECHNICAL.es.md) — Spanish technical design
+
+When the English original changes, the translation follows `(.es.md)`; it is never the source of
+truth.

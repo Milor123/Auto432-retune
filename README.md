@@ -2,185 +2,186 @@
 
 # Auto432
 
-Plugin VST3 para Windows que escucha la música que está sonando, detecta a qué frecuencia está
-afinada y la lleva a **432 Hz**… pero **sólo si está más arriba**. Si ya está en 432, no la toca.
+**English** · [Español](README.es.md)
 
-Esa es toda la diferencia con los plugins que bajan todo sin mirar: no adivina, mide.
+A Windows VST3 plugin that listens to what is playing, works out which tuning it is in, and brings it
+down to **432 Hz** — but **only if it is sharper than that**. If the music is already at 432, it does
+not touch it.
+
+That is the whole difference from plugins that shift everything blindly: it does not guess, it
+measures.
 
 ```
-428–435 Hz   →  no la toca        (ya está en 432 o cerca)
-436–447 Hz   →  la baja a 432     (440, 442, 444, 446…)
-voz / ruido  →  no la toca        (no hay afinación que corregir)
+428–435 Hz   →  untouched       (already at 432 or close)
+436–447 Hz   →  lowered to 432  (440, 442, 444, 446…)
+speech/noise →  untouched       (no tuning to correct)
 ```
 
-> **Requisito:** necesitás un **Equalizer APO con soporte VST3**. El Equalizer APO oficial no carga
-> plugins VST3. Ver [instalación](#instalación).
+> **Requirement:** you need a **VST3-capable Equalizer APO**. The official Equalizer APO does not load
+> VST3 plugins. See [installation](#installation).
 
 ---
 
-## Por qué este y no otro
+## Why this one and not another
 
-Casi todo lo que retunea a 432 Hz funciona como un **pitch shifter fijo**: baja exactamente la misma
-cantidad, sin importar qué esté sonando. Suena razonable hasta que te toca una canción que **ya venía
-en 432**: la bajan a ~424 Hz y suena más grave de lo que debería. Y una voz hablada, un podcast o un
-aviso del sistema también se bajan, que no tiene ningún sentido.
+Almost everything that retunes to 432 Hz works as a **fixed pitch shifter**: it lowers by the same
+amount no matter what is playing. That sounds reasonable until it hits a track that **was already
+mastered at 432**: it drags it down to ~424 Hz and makes it sound lower than it should. And speech,
+podcasts or system sounds get lowered too, which makes no sense at all.
 
-Auto432 mide primero. Esa es toda la diferencia:
+Auto432 measures first. That is the whole difference:
 
-| | Retune fijo | Auto432 |
+| | Fixed retune | Auto432 |
 | --- | --- | --- |
-| Canción en 440 Hz | baja a 432 | **baja a 432** |
-| Canción ya en 432 Hz | **la baja a ~424, la arruina** | la deja pasar, sin tocar un bit |
-| Canción en 442 Hz | baja 32 cents de más, queda en 423 | mide y baja lo exacto |
-| Voz, podcast, ruido | los baja también | los detecta como no tonales y los deja |
-| Cambia de tema | sigue aplicando el mismo desplazamiento | re-mide en ~1.4 s |
+| Track at 440 Hz | lowered to 432 | **lowered to 432** |
+| Track already at 432 Hz | **dragged to ~424, ruined** | passes through, not one bit touched |
+| Track at 442 Hz | lowered 32 cents too far, lands at 423 | measures and moves the exact amount |
+| Speech, podcasts, noise | lowered as well | detected as non-tonal, left alone |
+| Track changes | keeps applying the same shift | re-measures in ~1.4 s |
 
-El respaldo está en la arquitectura, no en la buena voluntad: el rango de captura arranca en 435 Hz y
-el ratio de corrección está limitado a `(0.92, 1.0]`, así que **el plugin no puede subir la afinación
-ni bajar algo que ya esté en el objetivo**. Hay tests que lo verifican midiendo el audio renderizado
-por FFT.
+The guarantee is architectural, not a matter of good intentions: the capture range starts at 435 Hz
+and the correction ratio is clamped to `(0.92, 1.0]`, so **the plugin cannot raise the pitch and
+cannot lower anything that is already at the target**. Tests verify this by measuring the rendered
+audio with an FFT.
 
-Si querés el detalle de cómo mide, está en [`docs/TECHNICAL.md`](docs/TECHNICAL.md). Para compilar,
-testear o entender las decisiones de implementación, [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+For how it measures, see [`docs/TECHNICAL.md`](docs/TECHNICAL.md). To build, test or work on it, see
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
-## Instalación
+## Installation
 
-### 1. El host: Equalizer APO con VST3
+### 1. The host: a VST3-capable Equalizer APO
 
-El Equalizer APO original **no soporta VST3**. Necesitás el fork que sí lo hace (el mismo que usa
-Mixomo). Si ya cargás algún VST3 en tu APO, ya lo tenés.
+The original Equalizer APO **does not support VST3**. You need the fork that does (the one Mixomo
+uses). If you already load any VST3 in your APO, you already have it.
 
-Para verificar que es el correcto, mirá si existe esta carpeta:
+To check, look for this folder:
 
 ```
 C:\Program Files\EqualizerAPO\VSTPlugins\
 ```
 
-Si no existe, tu versión no soporta VST3.
+If it does not exist, your build does not support VST3.
 
-### 2. El plugin
+### 2. The plugin
 
-**Opción A — release compilada** (no necesitás compilar nada)
+**Option A — prebuilt release** (nothing to compile)
 
-1. Bajá `auto432-vst3.zip` desde [Releases](../../releases).
-2. Descomprimí `auto432.vst3` en:
+1. Download `auto432-vst3.zip` from [Releases](../../releases).
+2. Extract `auto432.vst3` into:
    ```
    %LOCALAPPDATA%\Programs\Common\VST3\
    ```
-   La ruta completa suele ser `C:\Users\<tu usuario>\AppData\Local\Programs\Common\VST3\`.
-3. Tiene que quedar así:
+   The full path is usually `C:\Users\<your user>\AppData\Local\Programs\Common\VST3\`.
+3. It must end up like this:
    ```
    auto432.vst3\Contents\x86_64-win\auto432.vst3
    auto432.vst3\Contents\Resources\moduleinfo.json
    ```
 
-**Opción B — compilar desde el código**
+**Option B — build from source**
 
-Un solo bloque, al final del README: [Compilar desde el código](#compilar-desde-el-código).
+One copy-paste block at the end: [Building from source](#building-from-source).
 
-### 3. Cargarlo
+### 3. Load it
 
-1. Abrí **Equalizer APO → Configuration Editor**.
-2. Botón **+** → **Plugins** → **VSTPlugin**.
-3. Elegí la **carpeta** `auto432.vst3` (no el archivo de adentro).
-4. Guardá.
+1. Open **Equalizer APO → Configuration Editor**.
+2. **+** → **Plugins** → **VSTPlugin**.
+3. Choose the `auto432.vst3` **folder** (not the file inside it).
+4. Save.
 
-Listo. Los parámetros ya vienen en los valores correctos.
+Done. The parameters already come with the right defaults.
 
-> Si el plugin no aparece en la lista, revisá que hayas copiado la carpeta entera, con
-> `Contents\Resources\moduleinfo.json` adentro. Sin ese archivo el host no lo enumera.
+> If the plugin does not show up in the list, check that you copied the whole folder, including
+> `Contents\Resources\moduleinfo.json`. Without that file the host does not enumerate it.
 
-## Parámetros
+## Parameters
 
-| Parámetro | Default | Qué hace |
+| Parameter | Default | What it does |
 | --- | --- | --- |
-| **Target A4** | 432 Hz | Afinación a la que se baja. |
-| **Min Detect** | 435 Hz | Piso del rango. Debajo de esto no se toca. Es tu red de seguridad. |
-| **Max Detect** | 447 Hz | Techo del rango (cubre 440, 442, 444, 446). |
-| **Deadzone** | 2 Hz | Margen alrededor del target que se considera "ya está bien". |
-| **Confidence** | 0.25 | Cuánta certeza necesita para actuar. Subilo si se dispara con voz sobre música. |
-| **Window** | 50 ms | Tamaño del grano del pitch shifter. |
-| **Bypass** | off | Passthrough bit a bit. |
+| **Target A4** | 432 Hz | The tuning it lowers towards. |
+| **Min Detect** | 435 Hz | Floor of the range. Below this it does nothing. This is your safety net. |
+| **Max Detect** | 447 Hz | Ceiling of the range (covers 440, 442, 444, 446). |
+| **Deadzone** | 2 Hz | Margin around the target considered "already fine". |
+| **Confidence** | 0.25 | How certain it must be before acting. Raise it if it triggers on speech over music. |
+| **Window** | 50 ms | Grain size of the pitch shifter. |
+| **Bypass** | off | Bit-exact passthrough. |
 
-**Los defaults están pensados para no tocar nada que ya esté en 432.** Si querés ajustar, `Min Detect`
-es el parámetro que te protege: cualquier cosa que se detecte por debajo de ese valor pasa sin
-procesar.
+**The defaults exist to avoid touching anything already at 432.** If you tune them, `Min Detect` is
+the parameter that protects you: anything detected below that value passes through unprocessed.
 
-## Verificar que funciona (opcional)
+## Verifying it works (optional)
 
-El proyecto incluye un monitor que muestra, en vivo, en qué afinación está lo que suena en tu PC.
-Sirve para ver qué haría el plugin antes de cargarlo, o para confirmar que está trabajando.
+The project ships a monitor that shows, live, which tuning the audio on your PC is at. Useful to see
+what the plugin would do before loading it, or to confirm it is working.
 
-**Es opcional.** El plugin no lo necesita: compilado, funciona solo.
+**It is optional.** The plugin does not need it: once built, it runs on its own.
 
-**Doble clic en `Monitor-432.cmd`.** La primera vez te pregunta qué salida de audio escuchar y listo.
-Si no tenés `uv` ni Python, el propio script te dice el único comando que hay que correr.
+**Double-click `Monitor-432.cmd`.** On first run it asks which audio output to listen to. If you have
+neither `uv` nor Python, the script prints the one command you need.
 
 <img src="assets/monitor-preview.png" alt="Auto432 monitor: output selection menu, then a live A4 reading of 432.80 Hz with confidence 0.65, state 'already at 432 (untouched)'" width="720">
 
-| Color | Significa |
+| Colour | Meaning |
 | --- | --- |
-| Verde | ya está en 432 — no la toca |
-| Cian | la bajaría, e indica cuántos cents |
-| Amarillo | zona gris (433–435), no arriesga |
-| Gris | voz, ruido o silencio |
+| Green | already at 432 — untouched |
+| Cyan | would lower it, and by how many cents |
+| Yellow | grey zone (433–435), leaves it alone |
+| Grey | speech, noise or silence |
 
-El monitor imprime en inglés porque es una herramienta del repo. El plugin en sí no tiene texto.
-
-Para correrlo sin el menú, o desde otra máquina:
+Running it without the menu, or from another machine:
 
 ```powershell
-# con uv, sin instalar nada más
+# with uv, nothing else to install
 uv run tools/a4_monitor.py
 
-# o eligiendo la salida
+# or picking the output
 uv run tools/a4_monitor.py --list
 uv run tools/a4_monitor.py --device "PA248QV"
 ```
 
-Más detalle en [`tools/README.md`](tools/README.md).
+More detail in [`tools/README.md`](tools/README.md).
 
-## Cómo funciona
+## How it works
 
-Analiza el audio en ventanas de 8192 muestras (~171 ms) y busca los **parciales espectrales** — los
-picos tonales que forman las notas. Cada parcial aporta una desviación en cents respecto de una
-referencia de 438 Hz, y la concentración circular de esas desviaciones indica qué tan afinado y qué
-tan tonal es lo que suena.
+It analyses audio in 8192-sample windows (~171 ms) and looks for **spectral partials** — the tonal
+peaks that make up notes. Each partial contributes a deviation in cents relative to a 438 Hz
+reference, and the circular concentration of those deviations says how in-tune and how tonal what is
+playing is.
 
-Si la estimación es firme y cae en el rango de captura, aplica `432 / A4` con un pitch shifter de
-potencia constante. Si no, pasa el audio sin tocar.
+If the estimate is firm and falls inside the capture range, it applies `432 / A4` with a
+constant-power pitch shifter. Otherwise it passes the audio through untouched.
 
-Los detalles de diseño, y los defectos que se encontraron y corrigieron durante el desarrollo, están
-en [`docs/TECHNICAL.md`](docs/TECHNICAL.md).
+Design details, and the defects that were found and fixed along the way, are in
+[`docs/TECHNICAL.md`](docs/TECHNICAL.md).
 
-## Límites conocidos
+## Known limits
 
-- **El pitch shifter es para escucha**, no para masterizar. En piano solo o voz muy expuesta puede
-  oírse. Mejorarlo (por ejemplo con `signalsmith-stretch`) está en la lista.
-- **Agrega latencia** de unos 120 ms. Irrelevante para escuchar música; relevante si comparás A/B.
-- **Equalizer APO ignora la latencia reportada**, así que no hay compensación automática.
-- **No distingue tonalidades.** Por debajo de ~425 Hz y por encima de ~450 Hz la medición se vuelve
-  ambigua por construcción del temperamento (418 Hz y 442.85 Hz son la misma señal). Esas zonas se
-  dejan pasar.
-- **Sólo Windows x64.** Usa `nih-plug`, que también compila para Linux/macOS, pero este proyecto se
-  probó únicamente en Windows con Equalizer APO.
+- **The pitch shifter is for listening**, not mastering. It can be audible on exposed solo piano or a
+  close-mic vocal. Improving it (for instance with `signalsmith-stretch`) is on the list.
+- **It adds latency** of about 120 ms. Irrelevant for listening; relevant if you compare A/B.
+- **Equalizer APO ignores the reported latency**, so there is no automatic compensation.
+- **It cannot tell keys apart.** Below ~425 Hz and above ~450 Hz the measurement becomes ambiguous by
+  construction of the temperament (418 Hz and 442.85 Hz are the same signal). Those regions pass
+  through.
+- **Windows x64 only.** It uses `nih-plug`, which also builds for Linux/macOS, but this project has
+  only been tested on Windows with Equalizer APO.
 
-## Estado
+## Status
 
-`v0.1.0` — el motor DSP está terminado y cubierto por 13 tests. La carga dentro de Equalizer APO se
-verificó manualmente; el plugin se instancia en un proceso aparte del host.
+`v0.1.0` — the DSP engine is complete and covered by 13 tests. Loading inside Equalizer APO was
+verified manually; the host instantiates the plugin out-of-process.
 
-## Créditos
+## Credits
 
-- [nih-plug](https://github.com/robbert-vdh/nih-plug) — framework de plugins en Rust.
+- [nih-plug](https://github.com/robbert-vdh/nih-plug) — Rust audio plugin framework.
 - [rustfft](https://github.com/ejmahler/RustFFT) — FFT.
-- La estimación se apoya en estadística circular sobre parciales (Dressler & Streich), con la
-  métrica de tonalidad por compuerta de energía.
+- The estimate builds on circular statistics over partials (Dressler & Streich), with a tonal gate
+  based on band energy.
 
-## Compilar desde el código
+## Building from source
 
-Copiá y pegá. Necesitás **Rust** (con `rustup`) y **Visual Studio Build Tools** con el workload de
-C++, porque el target es MSVC. Si tenés `scoop`:
+Copy and paste. You need **Rust** (via `rustup`) and **Visual Studio Build Tools** with the C++
+workload, because the target is MSVC. With `scoop`:
 
 ```powershell
 scoop install rustup
@@ -188,36 +189,32 @@ rustup default stable-x86_64-pc-windows-msvc
 scoop install visualstudio2022buildtools
 ```
 
-Después, todo de una:
+Then, all at once:
 
 ```powershell
 git clone https://github.com/Milor123/Auto432-retune.git
 cd Auto432-retune
 
 cargo test --release                                  # 13 tests
-cargo xtask bundle auto432 --release                  # genera el plugin
+cargo xtask bundle auto432 --release                  # builds the plugin
+python tools/finish_bundle.py                         # adds the VST3 class descriptor
 
-# instalar en la carpeta donde lo busca Equalizer APO
+# install where Equalizer APO looks for it
 $dest = "$env:LOCALAPPDATA\Programs\Common\VST3"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 Copy-Item -Recurse -Force "target\bundled\auto432.vst3" $dest
 ```
 
-El plugin queda en `%LOCALAPPDATA%\Programs\Common\VST3\auto432.vst3`. Abrí el Configuration
-Editor de Equalizer APO y agregalo desde **+ → Plugins → VSTPlugin**.
+The plugin ends up at `%LOCALAPPDATA%\Programs\Common\VST3\auto432.vst3`. Open Equalizer APO's
+Configuration Editor and add it from **+ → Plugins → VSTPlugin**.
 
-Si `cargo xtask` no se reconoce como comando, el alias no se cargó: corré
-`cargo run --package xtask -- bundle auto432 --release`, que hace lo mismo.
+If `cargo xtask` is not recognised, the alias did not load: run
+`cargo run --package xtask -- bundle auto432 --release`, which does the same thing.
 
-Un detalle que no es obvio: `cargo xtask` **no** genera `Contents/Resources/moduleinfo.json`, y sin
-ese archivo el host no lista el plugin. Después de bundlear, corré:
+One non-obvious detail: `cargo xtask` does **not** generate `Contents/Resources/moduleinfo.json`, and
+without that file the host does not list the plugin. Always follow a bundle with
+`python tools/finish_bundle.py`. Full guide in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
-```powershell
-python tools/finish_bundle.py
-```
+## License
 
-Guía completa de desarrollo en [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
-
-## Licencia
-
-MIT — ver [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

@@ -44,7 +44,10 @@ const HALF_FFT: usize = FFT_SIZE / 2;
 /// inside the domain without wrapping.
 const REF_CENTER_HZ: f32 = 438.0;
 
-/// Maximum number of partials kept per hop, strongest first.
+/// Maximum number of partials kept per hop.
+///
+/// They are collected in ascending frequency order, which keeps the low partials — the ones with
+/// the least inharmonicity — when a hop has more peaks than slots.
 const MAX_PARTIALS: usize = 32;
 
 /// Number of background bins sampled on each side of a candidate peak.
@@ -64,9 +67,18 @@ const BAND_HI_HZ: f32 = 2400.0;
 /// fade during engagement is therefore inaudible, because both signals are the same audio.
 const SPLICE_MIN_DELAY: usize = 4;
 
-/// How far back the splice search may look for a phase-aligned restart point, in seconds.
-/// 14 ms covers fundamentals down to about 71 Hz, well below the analysed band.
-const SPLICE_SEARCH_S: f32 = 0.014;
+/// Far edge of the splice search window, as a fraction of the head's current delay.
+///
+/// One half makes the jump range `[delay - search, delay]` span an octave, which is the condition
+/// for *every* period up to `1 / delay` to have a multiple inside the range. A fixed window instead
+/// leaves a blind spot: at a 35 ms delay with a 14 ms search the jump runs [20.9, 34.9] ms, and a
+/// bass note between 48 and 57 Hz has its first cycle below that window and its second above it.
+const SPLICE_SEARCH_FRACTION: f32 = 0.5;
+
+/// Absolute ceiling on the search window, in seconds, purely to bound the CPU cost.
+///
+/// Half of the largest permitted window (80 ms) is 40 ms.
+const SPLICE_SEARCH_MAX_S: f32 = 0.040;
 
 /// Length of the correlation window used to compare two candidate splice points, in seconds.
 const SPLICE_CORR_S: f32 = 0.012;
@@ -98,7 +110,7 @@ pub struct DspParams {
     pub max_detect_hz: f32,     // Por defecto: 447.0
     pub deadzone_hz: f32,       // Por defecto: 2.0
     pub confidence_thresh: f32, // Por defecto: 0.25 (Rayleigh R mínimo)
-    pub window_ms: f32,         // Por defecto: 35.0
+    pub window_ms: f32,         // Por defecto: 38.0
     pub force_bypass: bool,
 }
 
@@ -110,7 +122,7 @@ impl Default for DspParams {
             max_detect_hz: 447.0,
             deadzone_hz: 2.0,
             confidence_thresh: 0.25,
-            window_ms: 35.0,
+            window_ms: 38.0,
             force_bypass: false,
         }
     }
@@ -154,7 +166,8 @@ pub struct Auto432Dsp {
     fft_scratch: Vec<Complex<f32>>,
     mag: Vec<f32>,
 
-    /// Partials of the current hop: `(frequency_hz, weight)`. Fixed capacity, reused each hop.
+    /// Partials of the current hop: `(frequency_hz, weight)`, ascending in frequency.
+    /// Fixed capacity, reused each hop.
     partials: [(f32, f32); MAX_PARTIALS],
     partials_len: usize,
 
@@ -217,7 +230,11 @@ pub struct Auto432Dsp {
     ratio_smooth: f32,
     /// Fast mono envelope (~10 ms), used to hide a splice in a natural gap between syllables.
     short_env: f32,
+    /// Slow mono envelope (~400 ms): the recent level the fast one is compared against. A dip is
+    /// only a dip relative to this, so a quiet master does not splice constantly.
+    slow_env: f32,
     env_coeff: f32,
+    slow_env_coeff: f32,
 
     // Diagnostics.
     raw_peaks_dbg: usize,
@@ -247,6 +264,8 @@ impl Auto432Dsp {
 
         // 10 ms envelope, fast enough to notice the gap between two syllables.
         let env_coeff = 1.0 - (-1.0 / (0.010 * sample_rate.max(8000.0))).exp();
+        // 400 ms envelope, the level a dip is measured against.
+        let slow_env_coeff = 1.0 - (-1.0 / (0.400 * sample_rate.max(8000.0))).exp();
 
         // 0.85 s memory for the running confidence, expressed per hop so it is sample-rate
         // independent.
@@ -302,7 +321,9 @@ impl Auto432Dsp {
             target_wet: 0.0,
             ratio_smooth,
             short_env: 0.0,
+            slow_env: 0.0,
             env_coeff,
+            slow_env_coeff,
             raw_peaks_dbg: 0,
             salience_pass_dbg: 0,
             telemetry: Telemetry {
@@ -369,6 +390,7 @@ impl Auto432Dsp {
         self.target_ratio = 1.0;
         self.target_wet = 0.0;
         self.short_env = 0.0;
+        self.slow_env = 0.0;
         self.telemetry = Telemetry {
             detected_a4: 0.0,
             confidence: 0.0,
@@ -408,8 +430,11 @@ impl Auto432Dsp {
         self.buf_r[self.wpos] = in_r;
         self.buf_m[self.wpos] = mono;
 
-        // Track a fast envelope so a splice can be hidden in a gap between syllables.
-        self.short_env += (mono.abs() - self.short_env) * self.env_coeff;
+        // Track a fast envelope so a splice can be hidden in a gap between syllables, and a slow
+        // one so "quiet" is judged relative to the material rather than against a fixed level.
+        let abs_mono = mono.abs();
+        self.short_env += (abs_mono - self.short_env) * self.env_coeff;
+        self.slow_env += (abs_mono - self.slow_env) * self.slow_env_coeff;
 
         let want_active = !params.force_bypass && self.target_wet > 0.5;
 
@@ -451,9 +476,15 @@ impl Auto432Dsp {
 
                 // Splice when the head has drifted to its limit, or opportunistically early when
                 // the signal is momentarily quiet, which hides the join completely.
+                //
+                // The dip is relative to the slow envelope, not an absolute level: a fixed
+                // threshold would either never fire on a quietly mastered track or fire constantly
+                // on a loud one, splicing several times a second and producing an audible pulsing.
+                // Waiting until 75 % of the window also keeps the jump back long.
+                let in_local_dip = self.short_env < self.slow_env * 0.30 || self.short_env < 0.002;
                 if self.xfade_rem == 0
                     && (self.delay_a >= max_delay
-                        || (self.delay_a >= max_delay * 0.65 && self.short_env < 0.008))
+                        || (self.delay_a >= max_delay * 0.75 && in_local_dip))
                 {
                     self.start_splice();
                 }
@@ -559,7 +590,20 @@ impl Auto432Dsp {
     fn start_splice(&mut self) {
         let max_delay_int = self.delay_a.floor().max(SPLICE_MIN_DELAY as f32) as usize;
 
-        let search_len = ((SPLICE_SEARCH_S * self.sample_rate).round() as usize).max(8);
+        // Half the current delay, so the jump range `[delay - search, delay]` spans at least an
+        // octave. That matters below the analysed band: a bass note at 41 Hz has a 24 ms period, and
+        // with a fixed 14 ms search the jump window [20.9, 34.9] ms could fall between its first and
+        // second cycle, leaving the correlation no phase-aligned candidate at all. With the range
+        // spanning an octave, every period from `1 / jump_max` up has a multiple inside it.
+        //
+        // Bounded below so the search always has something to look at, and above only to keep the
+        // cost bounded. The upper bound must stay generous: capping this at the default window's
+        // half would silently undo the octave rule.
+        let search_floor = 8usize;
+        let search_ceiling = ((SPLICE_SEARCH_MAX_S * self.sample_rate).round() as usize)
+            .max(search_floor + 1);
+        let search_len = ((max_delay_int as f32 * SPLICE_SEARCH_FRACTION) as usize)
+            .clamp(search_floor, search_ceiling);
         let corr_len = ((SPLICE_CORR_S * self.sample_rate).round() as usize).max(8);
 
         // Leave room for the newest candidate to stay far enough behind the head that it is a real
@@ -659,7 +703,13 @@ impl Auto432Dsp {
         let in_range = a4 >= params.min_detect_hz && a4 <= params.max_detect_hz;
 
         if above_deadzone && in_range {
-            let ratio = (params.target_hz / a4).clamp(0.92, 1.0);
+            // The floor is derived from `max_detect_hz` rather than hardcoded, so the parameter can
+            // never silently lie: with the floor set to `0.92` and `max_detect_hz` raised to 470 Hz,
+            // the clamp would cut the correction short and leave the note sharper than asked. The
+            // 0.85 guard is a sanity bound against absurd configurations. The 1.0 ceiling is what
+            // guarantees the pitch can only ever go down.
+            let min_ratio = (params.target_hz / params.max_detect_hz.max(params.target_hz)).max(0.85);
+            let ratio = (params.target_hz / a4).clamp(min_ratio, 1.0);
             self.target_ratio = ratio;
             self.target_wet = 1.0;
             self.telemetry.active_ratio = ratio;

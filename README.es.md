@@ -103,7 +103,7 @@ Listo. Los parámetros ya vienen en los valores correctos.
 | **Max Detect** | 447 Hz | Techo del rango (cubre 440, 442, 444, 446). |
 | **Deadzone** | 2 Hz | Margen alrededor del target que se considera "ya está bien". |
 | **Confidence** | 0.25 | Cuánta certeza necesita para actuar. Subilo si se dispara con voz sobre música. |
-| **Window** | 35 ms | Hasta dónde puede derivar el cabezal de lectura antes de re-empalmarse. Menos = menos latencia, empalmes más seguidos. |
+| **Window** | 38 ms | Hasta dónde puede derivar el cabezal de lectura antes de re-empalmarse. Menos = menos latencia, empalmes más seguidos. |
 | **Bypass** | off | Passthrough bit a bit. |
 
 **Los defaults están pensados para no tocar nada que ya esté en 432.** Si querés ajustar, `Min Detect`
@@ -161,7 +161,7 @@ en [`docs/TECHNICAL.md`](docs/TECHNICAL.md).
 
 - **El pitch shifter es para escucha**, no para masterizar. En piano solo o voz muy expuesta puede
   oírse. Mejorarlo (por ejemplo con `signalsmith-stretch`) está en la lista.
-- **Agrega latencia** de unos 25 ms en promedio (12-35 ms, según dónde esté el cabezal).
+- **Agrega latencia** de unos 19 ms en promedio (hasta 38 ms, según dónde esté el cabezal).
   Irrelevante para escuchar música, y suficientemente chica para no desincronizar labios.
 - **Equalizer APO ignora la latencia reportada**, así que no hay compensación automática.
 - **No distingue tonalidades.** Por debajo de ~425 Hz y por encima de ~450 Hz la medición se vuelve
@@ -172,7 +172,7 @@ en [`docs/TECHNICAL.md`](docs/TECHNICAL.md).
 
 ## Estado
 
-`v0.1.0` — el motor DSP está terminado y cubierto por 13 tests. La carga dentro de Equalizer APO se
+`v0.3.0` — el motor DSP está terminado y cubierto por 15 tests. La carga dentro de Equalizer APO se
 verificó manualmente; el plugin se instancia en un proceso aparte del host.
 
 ## Créditos
@@ -199,7 +199,7 @@ Después, todo de una:
 git clone https://github.com/Milor123/Auto432-retune.git
 cd Auto432-retune
 
-cargo test --release                                  # 13 tests
+cargo test --release                                  # 15 tests
 cargo xtask bundle auto432 --release                  # genera el plugin
 
 # instalar en la carpeta donde lo busca Equalizer APO

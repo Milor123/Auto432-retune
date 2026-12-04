@@ -133,7 +133,7 @@ impl Default for Auto432Params {
 
             window_ms: FloatParam::new(
                 "Window",
-                35.0,
+                38.0,
                 FloatRange::Linear {
                     min: 25.0,
                     max: 80.0,

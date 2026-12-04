@@ -59,7 +59,7 @@ auto432.vst3\Contents\Resources\moduleinfo.json
 cargo test --release
 ```
 
-14 tests in three suites. `--release` matters: the safety tests render several seconds of audio each,
+15 tests in three suites. `--release` matters: the safety tests render several seconds of audio each,
 and debug builds are slow enough to be annoying.
 
 - **`tests/detection.rs`** — behaviour of the engine. Detection at 440 and 442, bypass for material
@@ -67,7 +67,8 @@ and debug builds are slow enough to be annoying.
   size, and an FFT measurement of the rendered output confirming it really lands on 432 Hz.
 - **`tests/echo.rs`** — the shifter must not leave a delayed copy behind a transient, which is what
   an audible "second voice" on dry dialogue turns out to be. A regression here is inaudible in a
-  spectrum plot and unmistakable to a listener, so it gets its own suite.
+  spectrum plot and unmistakable to a listener, so it gets its own suite. It also checks that a
+  51 Hz bass note does not duck on each splice, measured against the same signal going in.
 - **`tests/safety.rs`** — the property that motivates the project: material at or below the target is
   never shifted, the correction never overshoots the target, vibrato cannot drag a 432 Hz track into
   the capture range, and a misestimate cannot pull low material up into range.

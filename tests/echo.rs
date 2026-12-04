@@ -175,3 +175,85 @@ fn the_shifter_leaves_no_ghost_copy_behind_a_transient() {
         20.0 * worst.log10()
     );
 }
+/// Goertzel amplitude of one frequency over a short block.
+fn goertzel(seg: &[f32], freq: f32) -> f32 {
+    let (mut s1, mut s2) = (0.0f32, 0.0f32);
+    let w = std::f32::consts::TAU * freq / SR;
+    let coeff = 2.0 * w.cos();
+    for &x in seg {
+        let s0 = x + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    let p = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+    p.sqrt() / (seg.len() as f32)
+}
+
+/// How much a bass note's level wobbles, measured against the same signal going in.
+///
+/// A splice that cannot find a phase-aligned candidate lands somewhere arbitrary and partially
+/// cancels the note, which shows up as the note ducking in level once per splice.
+fn bass_ripple_excess() -> f32 {
+    let bass_hz = 51.0f32;
+    let params = DspParams::default();
+    let mut dsp = Auto432Dsp::new(SR);
+    let chord = Chord::new(440.0);
+
+    let total = (SR * 20.0) as usize;
+    let blk = (SR * 0.010) as usize;
+
+    let mut out = Vec::with_capacity(total);
+    let mut inp = Vec::with_capacity(total);
+    let mut bass_phase = 0.0f32;
+
+    for n in 0..total {
+        let t = n as f32 / SR;
+        bass_phase += bass_hz / SR;
+        if bass_phase >= 1.0 {
+            bass_phase -= 1.0;
+        }
+        let bass = (bass_phase * std::f32::consts::TAU).sin() * 0.55
+            + (bass_phase * 2.0 * std::f32::consts::TAU).sin() * 0.20;
+        let input = chord.sample(t) + bass;
+
+        let (l, _) = dsp.process_sample(input, input, &params);
+        out.push(l);
+        inp.push(input);
+    }
+
+    assert!(dsp.telemetry.is_shifting, "the shifter never engaged");
+
+    let ripple = |v: &[f32]| {
+        let amps: Vec<f32> = (0..v.len() / blk)
+            .map(|b| goertzel(&v[b * blk..(b + 1) * blk], bass_hz))
+            .collect();
+        // Skip the first third: the lock and the engage fade are not what is being measured.
+        let tail = &amps[amps.len() / 3..];
+        let mean = tail.iter().sum::<f32>() / tail.len() as f32;
+        let mn = tail.iter().cloned().fold(f32::INFINITY, f32::min);
+        let mx = tail.iter().cloned().fold(0.0f32, f32::max);
+        20.0 * (mx / mn).log10()
+    };
+
+    // The input itself has ripple: 51 Hz does not sit on a 10 ms block boundary, so the short-time
+    // estimate leaks. Subtracting it leaves only what the shifter added.
+    ripple(&out) - ripple(&inp)
+}
+
+/// A bass note must survive the splice without ducking.
+///
+/// 51 Hz has a 19.6 ms period. The splice jumps back by somewhere between `delay - search` and
+/// `delay`. With the search fixed at 14 ms and a 38 ms window that range is [23.9, 37.9] ms, which
+/// holds neither 1xT (19.6) nor 2xT (39.2), so the correlation has no phase-aligned candidate: the
+/// note partially cancels. Sizing the search at half the delay makes the jump range span an octave,
+/// which guarantees a multiple of every period up to the window sits inside it.
+///
+/// Measured: 1.22 dB of excess ripple with the fixed search, 0.29 dB with the octave rule.
+#[test]
+fn a_bass_note_survives_the_splice_without_ducking() {
+    let excess = bass_ripple_excess();
+    assert!(
+        excess < 0.70,
+        "the 51 Hz bass wobbled by {excess:.2} dB more than the input did. The splice is not          finding a phase-aligned position, which means the search window does not span an octave."
+    );
+}

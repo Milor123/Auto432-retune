@@ -167,6 +167,10 @@ Un solo cabezal, que deriva hacia atrás y se re-empalma hacia adelante.
 ```
 ratio = 432 / A4          (0.9818 para 440 Hz)
 inc   = 1 - ratio         0.0182 muestras de retardo extra por muestra
+
+El piso del ratio se deriva de `max_detect_hz` (`max(target, max_detect)`) en vez de estar fijo, así
+subir el parámetro no recorta la corrección en silencio; el techo `1.0` es lo que garantiza que la
+afinación sólo baje.
 ```
 
 El cabezal lee en `delay_a`, que crece `inc` por muestra: eso es lo que baja la afinación. Cuando llega
@@ -178,8 +182,19 @@ la posición cuya forma de onda mejor correlaciona con lo que el cabezal está p
 diferencias al cuadrado), y cruza hacia ella en 10 ms. Como los dos puntos están en fase, el cruce Hann
 suma unitario y no produce ni un hueco ni un pico.
 
-Además el empalme se agenda de forma oportunista: pasado el 65 % de la ventana, dispara apenas la
-envolvente de 10 ms baja de 0.008, escondiendo la unión en una pausa natural entre sílabas.
+La ventana de búsqueda mide **la mitad del retardo actual** del cabezal, de modo que el rango de salto
+`[delay - search, delay]` cubre al menos una octava. Esa es la condición para que todo período hasta
+`1 / delay` tenga un múltiplo dentro del rango. Una ventana fija deja un punto ciego: con 38 ms de
+retardo y 14 ms de búsqueda el salto va de 23.9 a 37.9 ms, donde no entra ni el período de 19.6 ms de
+un bajo de 51 Hz ni su doble de 39.2 ms, así que la correlación no tiene candidato en fase y la nota
+se cancela parcialmente en cada empalme. Oscilación medida con un bajo de 51 Hz: **1.22 dB con
+búsqueda fija, 0.29 dB con la regla de la octava.**
+
+Además el empalme se agenda de forma oportunista: pasado el 75 % de la ventana, dispara apenas la
+señal está en un valle local. El valle se juzga **relativo a una envolvente de 400 ms** (la rápida por
+debajo del 30 % de la lenta), no contra un nivel absoluto: un umbral fijo o nunca dispara en un tema
+masterizado bajo, o dispara todo el tiempo en uno fuerte, y empalmar varias veces por segundo se oye
+como un pulso.
 
 Costo: la búsqueda corre una vez cada ~1.5 s, enteramente en el stack, sin allocaciones.
 
@@ -219,7 +234,7 @@ Se listan porque cada uno costó una ronda de medición y son fáciles de reintr
 
 ## Verificación
 
-14 tests en tres suites:
+15 tests en tres suites:
 
 **`tests/detection.rs`** — comportamiento del motor: detección de 440 y 442, bypass de material ya
 en 432, rechazo de ruido blanco, passthrough bit a bit con `Bypass`, independencia del tamaño de bloque
@@ -229,6 +244,10 @@ por FFT sobre la salida.
 **`tests/echo.rs`** — el shifter no debe dejar una copia retrasada detrás de un transiente. Falla si
 más del 5 % de los clics producen un fantasma por encima de -18 dB. Con el diseño de dos cabezales
 medía 49 % de clics con fantasma al nivel del propio clic; con el de un solo cabezal, ninguno.
+
+Un segundo test de la misma suite manda una nota de bajo de 51 Hz bajo un acorde en 440 Hz y mide
+cuánto oscila el nivel de la nota respecto de la misma señal entrando: falla con ventana de búsqueda
+fija (1.22 dB de exceso) y pasa con la regla de la octava (0.29 dB).
 
 **`tests/safety.rs`** — la garantía que motiva el proyecto:
 - Material de 426 a 434.5 Hz nunca se desplaza.

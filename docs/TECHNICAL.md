@@ -169,6 +169,10 @@ ratio  = 432 / A4              e.g. 0.9818 for 440 Hz
 inc    = 1 - ratio             0.0182 samples of extra delay per sample
 ```
 
+The correction ratio's lower bound is derived from `max_detect_hz` (`max(target, max_detect)`) rather
+than hardcoded, so raising the parameter cannot silently clip the correction; the `1.0` ceiling is
+what guarantees the pitch only ever goes down.
+
 The head reads at `delay_a`, which grows by `inc` every sample — that is what lowers the pitch. When
 it reaches `window_ms` (35 ms by default) it has drifted one full window and is spliced back to an
 earlier position. Between splices there is exactly one copy of the signal in the output.
@@ -179,9 +183,19 @@ sum of squared differences, coarse pass in steps of 2 then a fine pass in steps 
 to it over 10 ms. Because the two points are phase-aligned, the Hann crossfade sums to unity instead
 of producing a dip or a bump.
 
-The splice is also scheduled opportunistically: once the head has drifted past 65 % of the window, it
-fires as soon as the 10 ms envelope drops below 0.008, which hides the join inside a natural gap
-between syllables.
+The search window is sized at **half the head's current delay**, so the jump range
+`[delay - search, delay]` spans at least an octave. That is the condition for every period up to
+`1 / delay` to have a multiple landing inside the range. A fixed window leaves a blind spot: at a
+38 ms delay with a 14 ms search the jump runs [23.9, 37.9] ms, which holds neither the 19.6 ms period
+of a 51 Hz bass note nor its 39.2 ms double, so the correlation has no phase-aligned candidate and the
+note partially cancels on every splice. Measured excess level wobble on a 51 Hz note: **1.22 dB with
+the fixed search, 0.29 dB with the octave rule.**
+
+The splice is also scheduled opportunistically: once the head has drifted past 75 % of the window, it
+fires as soon as the signal is in a local dip. "Dip" is judged **relative to a 400 ms envelope**
+(fast envelope below 30 % of the slow one), not against an absolute level: a fixed threshold either
+never fires on a quietly mastered track or fires constantly on a loud one, and firing constantly
+means splicing several times a second, which is audible as a periodic pulsing.
 
 Cost: the search runs about once every 1.5 s, entirely on the stack, with no allocation.
 
@@ -228,7 +242,7 @@ Listed because each cost a measurement round and all are easy to reintroduce.
 
 ## Verification
 
-14 tests in three suites:
+15 tests in three suites:
 
 **`tests/detection.rs`** — engine behaviour: detection at 440 and 442, bypass for material already at
 432, white-noise rejection, bit-exact passthrough under `Bypass`, independence from block size
@@ -239,7 +253,9 @@ measured by FFT on the output.
 runs through an engaged shifter and the test looks for a local maximum 15-50 ms after each click; it
 fails if more than 5 % of clicks produce one above -18 dB. With the two-head design this measured
 49 % of clicks with a ghost at the click's own level; with the single-head splice shifter it measures
-none.
+none. A second test in the same suite sends a 51 Hz bass note under a 440 Hz chord and measures how
+much the note's level wobbles compared with the same signal going in; it fails on a fixed search
+window (1.22 dB of excess) and passes on the octave rule (0.29 dB).
 
 **`tests/safety.rs`** — the guarantee that motivates the project:
 - Material from 426 to 434.5 Hz is never shifted.

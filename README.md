@@ -40,7 +40,8 @@ el ratio de corrección está limitado a `(0.92, 1.0]`, así que **el plugin no 
 ni bajar algo que ya esté en el objetivo**. Hay tests que lo verifican midiendo el audio renderizado
 por FFT.
 
-Si querés el detalle de cómo mide, está en [`docs/TECHNICAL.md`](docs/TECHNICAL.md).
+Si querés el detalle de cómo mide, está en [`docs/TECHNICAL.md`](docs/TECHNICAL.md). Para compilar,
+testear o entender las decisiones de implementación, [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## Instalación
 
@@ -207,6 +208,15 @@ Editor de Equalizer APO y agregalo desde **+ → Plugins → VSTPlugin**.
 
 Si `cargo xtask` no se reconoce como comando, el alias no se cargó: corré
 `cargo run --package xtask -- bundle auto432 --release`, que hace lo mismo.
+
+Un detalle que no es obvio: `cargo xtask` **no** genera `Contents/Resources/moduleinfo.json`, y sin
+ese archivo el host no lista el plugin. Después de bundlear, corré:
+
+```powershell
+python tools/finish_bundle.py
+```
+
+Guía completa de desarrollo en [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## Licencia
 

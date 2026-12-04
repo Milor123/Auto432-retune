@@ -103,7 +103,7 @@ Listo. Los parámetros ya vienen en los valores correctos.
 | **Max Detect** | 447 Hz | Techo del rango (cubre 440, 442, 444, 446). |
 | **Deadzone** | 2 Hz | Margen alrededor del target que se considera "ya está bien". |
 | **Confidence** | 0.25 | Cuánta certeza necesita para actuar. Subilo si se dispara con voz sobre música. |
-| **Window** | 50 ms | Tamaño del grano del pitch shifter. |
+| **Window** | 35 ms | Hasta dónde puede derivar el cabezal de lectura antes de re-empalmarse. Menos = menos latencia, empalmes más seguidos. |
 | **Bypass** | off | Passthrough bit a bit. |
 
 **Los defaults están pensados para no tocar nada que ya esté en 432.** Si querés ajustar, `Min Detect`
@@ -161,7 +161,8 @@ en [`docs/TECHNICAL.md`](docs/TECHNICAL.md).
 
 - **El pitch shifter es para escucha**, no para masterizar. En piano solo o voz muy expuesta puede
   oírse. Mejorarlo (por ejemplo con `signalsmith-stretch`) está en la lista.
-- **Agrega latencia** de unos 120 ms. Irrelevante para escuchar música; relevante si comparás A/B.
+- **Agrega latencia** de unos 25 ms en promedio (12-35 ms, según dónde esté el cabezal).
+  Irrelevante para escuchar música, y suficientemente chica para no desincronizar labios.
 - **Equalizer APO ignora la latencia reportada**, así que no hay compensación automática.
 - **No distingue tonalidades.** Por debajo de ~425 Hz y por encima de ~450 Hz la medición se vuelve
   ambigua por construcción del temperamento (418 Hz y 442.85 Hz son la misma señal). Esas zonas se

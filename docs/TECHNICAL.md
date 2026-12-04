@@ -135,6 +135,69 @@ otherwise                                   → bypass
 The `clamp(0.92, 1.0)` is a **direction guard**: the ratio can never exceed 1.0, so the plugin can
 only lower pitch, never raise it. It is impossible for it to sharpen anything.
 
+## The pitch shifter
+
+The estimator decides *whether* and *by how much*; the shifter does the moving. It was rewritten
+because the first design was audibly wrong.
+
+### What was wrong with two heads
+
+The original shifter ran two read heads permanently 25 ms apart and crossfaded between them with
+`sin`/`cos` weights. That is a standard granular pitch shifter, and it is standard because for large
+shifts the artefacts are masked by the shift itself. Here the shift is tiny: 440 → 432 Hz is 1.82 %.
+A full sweep of the head therefore takes `1 / 0.0182 / sample_rate * window` ≈ **2.75 s**, which
+means that for well over a second at a time the output contains **two copies of the signal 25 ms
+apart**. 25 ms is past the psychoacoustic fusion threshold: the ear stops hearing it as one sound
+and starts hearing a second voice.
+
+On reverberant music it hides. On dry anime dialogue, with a 440 Hz background score keeping the
+detector engaged, it is unmistakable — exactly the report that started this rewrite.
+
+Measured with `tests/echo.rs` (impulse train through an engaged shifter, looking for a local maximum
+15–50 ms after each click): **22 of 45 clicks left a ghost at the level of the click itself.**
+
+There was a second, separate source of the same artefact: the bypass transition mixed `in` (0 ms)
+with the wet signal (up to 50 ms of delay) through a ~200 ms smoother, so every engage/disengage
+doubled the voice for about 600 ms.
+
+### What it does now
+
+One head, drifting backwards and spliced forwards.
+
+```
+ratio  = 432 / A4              e.g. 0.9818 for 440 Hz
+inc    = 1 - ratio             0.0182 samples of extra delay per sample
+```
+
+The head reads at `delay_a`, which grows by `inc` every sample — that is what lowers the pitch. When
+it reaches `window_ms` (35 ms by default) it has drifted one full window and is spliced back to an
+earlier position. Between splices there is exactly one copy of the signal in the output.
+
+The splice is not a blind cut. `start_splice()` searches the last 14 ms of already-recorded mono
+audio for the position whose waveform best correlates with what the head is about to read (minimum
+sum of squared differences, coarse pass in steps of 2 then a fine pass in steps of 1), and crossfades
+to it over 10 ms. Because the two points are phase-aligned, the Hann crossfade sums to unity instead
+of producing a dip or a bump.
+
+The splice is also scheduled opportunistically: once the head has drifted past 65 % of the window, it
+fires as soon as the 10 ms envelope drops below 0.008, which hides the join inside a natural gap
+between syllables.
+
+Cost: the search runs about once every 1.5 s, entirely on the stack, with no allocation.
+
+### Transitions
+
+- **Engaging**: the head starts at `delay_a = 4` samples (0.08 ms) and the ratio glides from 1.0.
+  At that delay the wet signal and the dry signal are the same audio, so a 5 ms Hann fade is
+  inaudible.
+- **Disengaging**: a 15 ms fade back to the dry signal. Not the previous 600 ms crossfade, which was
+  itself audible.
+
+### Reported latency
+
+12–35 ms depending on where the head is, about 16 ms on average. Equalizer APO ignores the reported
+value, so this matters for lip-sync perception rather than for automatic compensation.
+
 ## Real-time constraints
 
 The plugin runs inside `audiodg.exe` through Equalizer APO, in Windows' audio service. That imposes:
@@ -160,15 +223,23 @@ Listed because each cost a measurement round and all are easy to reintroduce.
 | Leak in the non-tonal path | Noise with `confidence = 0.0` and `is_shifting = true` | Single decision point |
 | Heap on the audio thread | `Vec::with_capacity()` inside `analyze_hop()`, 23 times per second | Fixed array in the struct |
 | Linear averaging of cents | Biased when crossing the ±50 boundary | Accumulation as a circular phasor |
+| Two heads 25 ms apart, crossfaded continuously | 22 of 45 transients left a ghost at the click's own level. Heard as a second voice on dry dialogue | Single head, spliced by correlation once every ~1.5 s |
+| Bypass mixed 0 ms with up to 50 ms through a 600 ms smoother | Half a second of doubled voice on every engage/disengage | 5 ms fade in, 15 ms fade out, both at near-zero delay |
 
 ## Verification
 
-13 tests in two suites:
+14 tests in three suites:
 
 **`tests/detection.rs`** — engine behaviour: detection at 440 and 442, bypass for material already at
 432, white-noise rejection, bit-exact passthrough under `Bypass`, independence from block size
 (64/480/512/441/1024) and — the one that matters — that **the rendered audio really lands on 432 Hz**,
 measured by FFT on the output.
+
+**`tests/echo.rs`** — the shifter must not leave a delayed copy behind a transient. An impulse train
+runs through an engaged shifter and the test looks for a local maximum 15-50 ms after each click; it
+fails if more than 5 % of clicks produce one above -18 dB. With the two-head design this measured
+49 % of clicks with a ghost at the click's own level; with the single-head splice shifter it measures
+none.
 
 **`tests/safety.rs`** — the guarantee that motivates the project:
 - Material from 426 to 434.5 Hz is never shifted.

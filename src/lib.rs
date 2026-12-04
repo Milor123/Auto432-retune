@@ -133,10 +133,10 @@ impl Default for Auto432Params {
 
             window_ms: FloatParam::new(
                 "Window",
-                50.0,
+                35.0,
                 FloatRange::Linear {
-                    min: 30.0,
-                    max: 120.0,
+                    min: 25.0,
+                    max: 80.0,
                 },
             )
             .with_step_size(1.0)
@@ -221,7 +221,7 @@ impl Plugin for Auto432 {
         // reported latency lets the host compensate for it when it matters; Equalizer APO ignores
         // it, which is fine for a listening chain.
         if !self.latency_reported {
-            let latency = (buffer_config.sample_rate * 0.120).round() as u32;
+            let latency = (buffer_config.sample_rate * 0.025).round() as u32;
             context.set_latency_samples(latency);
             self.latency_reported = true;
         }

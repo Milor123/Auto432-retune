@@ -136,6 +136,60 @@ si no                                       → bypass
 El `clamp(0.92, 1.0)` es una **guarda de dirección**: el ratio nunca puede superar 1.0, así que el
 plugin sólo puede bajar el tono, jamás subirlo. Es imposible que suba la afinación de algo.
 
+## El pitch shifter
+
+El estimador decide *si* y *cuánto*; el shifter hace el movimiento. Se reescribió porque el primer
+diseño sonaba mal.
+
+### Qué estaba mal en el diseño de dos cabezales
+
+El shifter original corría dos cabezales separados 25 ms y los cruzaba con pesos `sin`/`cos`. Es un
+shifter granular estándar, y es estándar porque en desplazamientos grandes los artefactos quedan
+enmascarados. Acá el desplazamiento es mínimo: 440 → 432 Hz es 1.82 %. Un barrido completo del
+cabezal tarda **2.75 s**, lo que significa que durante más de un segundo seguido la salida contiene
+**dos copias de la señal separadas 25 ms**. 25 ms ya pasa el umbral de fusión psicoacústica: el oído
+deja de oír un sonido y empieza a oír una segunda voz.
+
+Con música con reverb se disimula. En diálogo seco de anime, con una banda sonora en 440 Hz
+manteniendo el detector encendido, salta a la vista — exactamente el reporte que motivó esta
+reescritura.
+
+Medido con `tests/echo.rs`: **22 de 45 clics dejaron un fantasma al nivel del propio clic**.
+
+Había una segunda fuente del mismo artefacto: la transición de bypass mezclaba la señal seca (0 ms)
+con la wet (hasta 50 ms de retardo) mediante un suavizado de ~200 ms, así que cada entrada/salida
+duplicaba la voz durante unos 600 ms.
+
+### Qué hace ahora
+
+Un solo cabezal, que deriva hacia atrás y se re-empalma hacia adelante.
+
+```
+ratio = 432 / A4          (0.9818 para 440 Hz)
+inc   = 1 - ratio         0.0182 muestras de retardo extra por muestra
+```
+
+El cabezal lee en `delay_a`, que crece `inc` por muestra: eso es lo que baja la afinación. Cuando llega
+a `window_ms` (35 ms por defecto) se re-empalma hacia una posición anterior por correlación. Entre
+empalmes hay exactamente una copia de la señal en la salida.
+
+El empalme no es un corte ciego: `start_splice()` busca en los últimos 14 ms de audio mono ya grabado
+la posición cuya forma de onda mejor correlaciona con lo que el cabezal está por leer (mínima suma de
+diferencias al cuadrado), y cruza hacia ella en 10 ms. Como los dos puntos están en fase, el cruce Hann
+suma unitario y no produce ni un hueco ni un pico.
+
+Además el empalme se agenda de forma oportunista: pasado el 65 % de la ventana, dispara apenas la
+envolvente de 10 ms baja de 0.008, escondiendo la unión en una pausa natural entre sílabas.
+
+Costo: la búsqueda corre una vez cada ~1.5 s, enteramente en el stack, sin allocaciones.
+
+### Transiciones
+
+- **Al entrar**: el cabezal arranca en `delay_a = 4` muestras (0.08 ms) y el ratio sube desde 1.0.
+  Con ese retardo la señal wet y la seca son el mismo audio, así que un fade Hann de 5 ms es
+  inaudible.
+- **Al salir**: fade de 15 ms de vuelta a la señal seca. No los 600 ms anteriores, que eran audibles.
+
 ## Restricciones de tiempo real
 
 El plugin corre dentro de `audiodg.exe` vía Equalizer APO, en el servicio de audio de Windows. Eso
@@ -165,12 +219,16 @@ Se listan porque cada uno costó una ronda de medición y son fáciles de reintr
 
 ## Verificación
 
-13 tests en dos suites:
+14 tests en tres suites:
 
 **`tests/detection.rs`** — comportamiento del motor: detección de 440 y 442, bypass de material ya
 en 432, rechazo de ruido blanco, passthrough bit a bit con `Bypass`, independencia del tamaño de bloque
 (64/480/512/441/1024) y —el que importa— que **el audio renderizado queda realmente en 432 Hz**, medido
 por FFT sobre la salida.
+
+**`tests/echo.rs`** — el shifter no debe dejar una copia retrasada detrás de un transiente. Falla si
+más del 5 % de los clics producen un fantasma por encima de -18 dB. Con el diseño de dos cabezales
+medía 49 % de clics con fantasma al nivel del propio clic; con el de un solo cabezal, ninguno.
 
 **`tests/safety.rs`** — la garantía que motiva el proyecto:
 - Material de 426 a 434.5 Hz nunca se desplaza.

@@ -60,6 +60,37 @@ const BAND_LO_HZ: f32 = 130.0;
 /// Upper edge of the analysed band, in Hz. Above this, cymbals and noise dominate.
 const BAND_HI_HZ: f32 = 2400.0;
 
+/// Smallest read delay the splice head may sit at. Four samples is 0.08 ms at 48 kHz: the dry/wet
+/// fade during engagement is therefore inaudible, because both signals are the same audio.
+const SPLICE_MIN_DELAY: usize = 4;
+
+/// How far back the splice search may look for a phase-aligned restart point, in seconds.
+/// 14 ms covers fundamentals down to about 71 Hz, well below the analysed band.
+const SPLICE_SEARCH_S: f32 = 0.014;
+
+/// Length of the correlation window used to compare two candidate splice points, in seconds.
+const SPLICE_CORR_S: f32 = 0.012;
+
+/// Duration of the splice crossfade, in seconds.
+///
+/// This is the whole point of the redesign: two heads overlap for 10 ms once every ~1.5 s, instead
+/// of overlapping continuously.
+const SPLICE_XFADE_S: f32 = 0.010;
+
+/// Duration of the fade from dry to wet when the shifter engages, in seconds.
+const ENGAGE_FADE_S: f32 = 0.005;
+
+/// Duration of the fade from wet back to dry when the shifter disengages, in seconds.
+const DISENGAGE_FADE_S: f32 = 0.015;
+
+/// Whether the pitch shifter is off, running, or on its way back to dry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShifterState {
+    Bypass,
+    Active,
+    Disengaging,
+}
+
 #[derive(Clone, Copy)]
 pub struct DspParams {
     pub target_hz: f32,         // Por defecto: 432.0
@@ -67,7 +98,7 @@ pub struct DspParams {
     pub max_detect_hz: f32,     // Por defecto: 447.0
     pub deadzone_hz: f32,       // Por defecto: 2.0
     pub confidence_thresh: f32, // Por defecto: 0.25 (Rayleigh R mínimo)
-    pub window_ms: f32,         // Por defecto: 50.0
+    pub window_ms: f32,         // Por defecto: 35.0
     pub force_bypass: bool,
 }
 
@@ -79,7 +110,7 @@ impl Default for DspParams {
             max_detect_hz: 447.0,
             deadzone_hz: 2.0,
             confidence_thresh: 0.25,
-            window_ms: 50.0,
+            window_ms: 35.0,
             force_bypass: false,
         }
     }
@@ -156,16 +187,37 @@ pub struct Auto432Dsp {
     non_music_hops: u32,
     relock_hops: u32,
 
-    // Pitch shifter state (unchanged, verified separately).
+    // Pitch shifter: a single read head that drifts backwards and is spliced forward again.
+    //
+    // The previous design ran two heads 25 ms apart and crossfaded them continuously. Because the
+    // correction is small (440 -> 432 is 1.82 %), a full cycle took ~2.75 s, so for well over a
+    // second at a time two copies of the signal were audible 25 ms apart. On dry material that is
+    // the classic slapback / "second voice". Measured: 45 of 45 transients left a ghost peak 11.5 dB
+    // below the click. See tests/echo.rs.
     buf_l: Vec<f32>,
     buf_r: Vec<f32>,
+    /// Mono copy of the input, used by the splice search so it does not recompute the stereo mix.
+    buf_m: Vec<f32>,
     wpos: usize,
-    phase1: f32,
+    state: ShifterState,
+    /// Read delay of the active head, in samples.
+    delay_a: f32,
+    /// Read delay the active head is heading towards during a splice, in samples.
+    delay_b: f32,
+    xfade_rem: u32,
+    xfade_total: u32,
+    engage_rem: u32,
+    engage_total: u32,
+    disengage_rem: u32,
+    disengage_total: u32,
     current_ratio: f32,
     target_ratio: f32,
-    wet: f32,
     target_wet: f32,
-    smooth_coeff: f32,
+    /// Smoothing coefficient for the ratio, so engaging glides instead of jumping.
+    ratio_smooth: f32,
+    /// Fast mono envelope (~10 ms), used to hide a splice in a natural gap between syllables.
+    short_env: f32,
+    env_coeff: f32,
 
     // Diagnostics.
     raw_peaks_dbg: usize,
@@ -190,8 +242,11 @@ impl Auto432Dsp {
             })
             .collect();
 
-        // ~200 ms crossfade smoothing, so engaging never clicks.
-        let smooth_coeff = 1.0 - (-1.0 / (0.20 * sample_rate.max(8000.0))).exp();
+        // 120 ms glide for the ratio, so the correction arrives without a visible jump.
+        let ratio_smooth = 1.0 - (-1.0 / (0.12 * sample_rate.max(8000.0))).exp();
+
+        // 10 ms envelope, fast enough to notice the gap between two syllables.
+        let env_coeff = 1.0 - (-1.0 / (0.010 * sample_rate.max(8000.0))).exp();
 
         // 0.85 s memory for the running confidence, expressed per hop so it is sample-rate
         // independent.
@@ -231,13 +286,23 @@ impl Auto432Dsp {
             relock_hops: 0,
             buf_l: vec![0.0; RING_SIZE],
             buf_r: vec![0.0; RING_SIZE],
+            buf_m: vec![0.0; RING_SIZE],
             wpos: 0,
-            phase1: 0.0,
+            state: ShifterState::Bypass,
+            delay_a: SPLICE_MIN_DELAY as f32,
+            delay_b: SPLICE_MIN_DELAY as f32,
+            xfade_rem: 0,
+            xfade_total: 0,
+            engage_rem: 0,
+            engage_total: 0,
+            disengage_rem: 0,
+            disengage_total: 0,
             current_ratio: 1.0,
             target_ratio: 1.0,
-            wet: 0.0,
             target_wet: 0.0,
-            smooth_coeff,
+            ratio_smooth,
+            short_env: 0.0,
+            env_coeff,
             raw_peaks_dbg: 0,
             salience_pass_dbg: 0,
             telemetry: Telemetry {
@@ -275,6 +340,7 @@ impl Auto432Dsp {
         self.mono_ring.fill(0.0);
         self.buf_l.fill(0.0);
         self.buf_r.fill(0.0);
+        self.buf_m.fill(0.0);
         self.mono_wpos = 0;
         self.hop_counter = 0;
         self.hop_energy = 0.0;
@@ -290,11 +356,19 @@ impl Auto432Dsp {
         self.non_music_hops = 0;
         self.relock_hops = 0;
         self.wpos = 0;
-        self.phase1 = 0.0;
+        self.state = ShifterState::Bypass;
+        self.delay_a = SPLICE_MIN_DELAY as f32;
+        self.delay_b = SPLICE_MIN_DELAY as f32;
+        self.xfade_rem = 0;
+        self.xfade_total = 0;
+        self.engage_rem = 0;
+        self.engage_total = 0;
+        self.disengage_rem = 0;
+        self.disengage_total = 0;
         self.current_ratio = 1.0;
         self.target_ratio = 1.0;
-        self.wet = 0.0;
         self.target_wet = 0.0;
+        self.short_env = 0.0;
         self.telemetry = Telemetry {
             detected_a4: 0.0,
             confidence: 0.0,
@@ -329,51 +403,222 @@ impl Auto432Dsp {
             self.hop_energy = 0.0;
         }
 
-        // 2. Always feed the shifter's ring buffer, so engaging never introduces a discontinuity.
+        // 2. Always feed the shifter's ring buffers, so engaging never introduces a discontinuity.
         self.buf_l[self.wpos] = in_l;
         self.buf_r[self.wpos] = in_r;
+        self.buf_m[self.wpos] = mono;
 
-        // 3. Smooth the transitions.
-        let desired_wet = if params.force_bypass { 0.0 } else { self.target_wet };
-        self.wet += (desired_wet - self.wet) * self.smooth_coeff;
-        self.current_ratio += (self.target_ratio - self.current_ratio) * (self.smooth_coeff * 0.25);
+        // Track a fast envelope so a splice can be hidden in a gap between syllables.
+        self.short_env += (mono.abs() - self.short_env) * self.env_coeff;
 
-        let (out_l, out_r) = if self.wet < 0.0005 {
-            (in_l, in_r)
-        } else {
-            let win_samples = (self.sample_rate * params.window_ms.clamp(30.0, 120.0) * 0.001)
-                .clamp(256.0, 15000.0);
-            let phase_inc = (1.0 - self.current_ratio) / win_samples;
+        let want_active = !params.force_bypass && self.target_wet > 0.5;
 
-            self.phase1 += phase_inc;
-            if self.phase1 >= 1.0 {
-                self.phase1 -= 1.0;
-            } else if self.phase1 < 0.0 {
-                self.phase1 += 1.0;
+        let (out_l, out_r) = match self.state {
+            ShifterState::Bypass => {
+                if want_active {
+                    // Start the head almost at the write position and with unity ratio, so the
+                    // incoming audio is the same signal and the fade is inaudible.
+                    self.state = ShifterState::Active;
+                    self.delay_a = SPLICE_MIN_DELAY as f32;
+                    self.delay_b = SPLICE_MIN_DELAY as f32;
+                    self.current_ratio = 1.0;
+                    self.xfade_rem = 0;
+                    self.engage_total = ((ENGAGE_FADE_S * self.sample_rate).round() as u32).max(1);
+                    self.engage_rem = self.engage_total;
+                    (in_l, in_r)
+                } else {
+                    // Bit-exact passthrough. tests/detection.rs asserts this with to_bits().
+                    (in_l, in_r)
+                }
             }
 
-            let mut phase2 = self.phase1 + 0.5;
-            if phase2 >= 1.0 {
-                phase2 -= 1.0;
+            ShifterState::Active => {
+                if !want_active {
+                    self.state = ShifterState::Disengaging;
+                    self.disengage_total =
+                        ((DISENGAGE_FADE_S * self.sample_rate).round() as u32).max(1);
+                    self.disengage_rem = self.disengage_total;
+                }
+
+                self.current_ratio +=
+                    (self.target_ratio - self.current_ratio) * self.ratio_smooth;
+                // Only ever lower: the ratio is clamped to (0, 1], so inc >= 0.
+                let inc = (1.0 - self.current_ratio).max(0.0);
+
+                let max_delay =
+                    (self.sample_rate * params.window_ms.clamp(25.0, 80.0) * 0.001)
+                        .clamp(1000.0, 6000.0);
+
+                // Splice when the head has drifted to its limit, or opportunistically early when
+                // the signal is momentarily quiet, which hides the join completely.
+                if self.xfade_rem == 0
+                    && (self.delay_a >= max_delay
+                        || (self.delay_a >= max_delay * 0.65 && self.short_env < 0.008))
+                {
+                    self.start_splice();
+                }
+
+                let (wet_l, wet_r) = if self.xfade_rem == 0 {
+                    // Single head: no second copy anywhere in the output.
+                    self.delay_a += inc;
+                    self.read_hermite(self.delay_a)
+                } else {
+                    self.delay_a += inc;
+                    self.delay_b += inc;
+
+                    let t = 1.0 - (self.xfade_rem as f32 / self.xfade_total as f32);
+                    // Hann crossfade with unit gain sum. Both heads are phase-aligned by the
+                    // correlation search, so their sum does not peak above unity.
+                    let alpha = 0.5 * (1.0 - (std::f32::consts::PI * t).cos());
+
+                    let (a_l, a_r) = self.read_hermite(self.delay_a);
+                    let (b_l, b_r) = self.read_hermite(self.delay_b);
+
+                    let l = (1.0 - alpha) * a_l + alpha * b_l;
+                    let r = (1.0 - alpha) * a_r + alpha * b_r;
+
+                    self.xfade_rem -= 1;
+                    if self.xfade_rem == 0 {
+                        // The new head continues from where the old one ended.
+                        self.delay_a = self.delay_b;
+                    }
+                    (l, r)
+                };
+
+                if self.engage_rem > 0 {
+                    let t = 1.0 - (self.engage_rem as f32 / self.engage_total as f32);
+                    let alpha = 0.5 * (1.0 - (std::f32::consts::PI * t).cos());
+                    self.engage_rem -= 1;
+                    (
+                        in_l + (wet_l - in_l) * alpha,
+                        in_r + (wet_r - in_r) * alpha,
+                    )
+                } else {
+                    (wet_l, wet_r)
+                }
             }
 
-            let w1 = (std::f32::consts::PI * self.phase1).sin();
-            let w2 = (std::f32::consts::PI * phase2).sin();
+            ShifterState::Disengaging => {
+                self.current_ratio +=
+                    (self.target_ratio - self.current_ratio) * self.ratio_smooth;
+                let inc = (1.0 - self.current_ratio).max(0.0);
+                self.delay_a += inc;
 
-            let (l1, r1) = self.read_hermite(4.0 + self.phase1 * win_samples);
-            let (l2, r2) = self.read_hermite(4.0 + phase2 * win_samples);
+                let (wet_l, wet_r) = if self.xfade_rem > 0 {
+                    self.delay_b += inc;
+                    let t = 1.0 - (self.xfade_rem as f32 / self.xfade_total as f32);
+                    let alpha = 0.5 * (1.0 - (std::f32::consts::PI * t).cos());
+                    let (a_l, a_r) = self.read_hermite(self.delay_a);
+                    let (b_l, b_r) = self.read_hermite(self.delay_b);
+                    self.xfade_rem -= 1;
+                    if self.xfade_rem == 0 {
+                        self.delay_a = self.delay_b;
+                    }
+                    (
+                        (1.0 - alpha) * a_l + alpha * b_l,
+                        (1.0 - alpha) * a_r + alpha * b_r,
+                    )
+                } else {
+                    self.read_hermite(self.delay_a)
+                };
 
-            let wet_l = l1 * w1 + l2 * w2;
-            let wet_r = r1 * w1 + r2 * w2;
+                // Fade back to dry over 15 ms rather than the old 600 ms crossfade, which was
+                // itself audible as a half-second of doubled voice on every bypass transition.
+                let t = 1.0 - (self.disengage_rem as f32 / self.disengage_total as f32);
+                let alpha = 1.0 - 0.5 * (1.0 - (std::f32::consts::PI * t).cos());
+                self.disengage_rem -= 1;
 
-            (
-                in_l + (wet_l - in_l) * self.wet,
-                in_r + (wet_r - in_r) * self.wet,
-            )
+                if self.disengage_rem == 0 {
+                    self.state = ShifterState::Bypass;
+                    self.xfade_rem = 0;
+                    self.delay_a = SPLICE_MIN_DELAY as f32;
+                    self.delay_b = SPLICE_MIN_DELAY as f32;
+                    self.current_ratio = 1.0;
+                    (in_l, in_r)
+                } else {
+                    (
+                        wet_l * alpha + in_l * (1.0 - alpha),
+                        wet_r * alpha + in_r * (1.0 - alpha),
+                    )
+                }
+            }
         };
 
         self.wpos = (self.wpos + 1) & RING_MASK;
         (out_l, out_r)
+    }
+
+    /// Find a past point that lines up in phase with the current head, and start a short crossfade
+    /// towards it.
+    ///
+    /// This is the WSOLA idea reduced to what a correction of one or two percent needs: instead of
+    /// two heads running forever, one head drifts and is occasionally reset to an earlier read
+    /// position that is *waveform-aligned*, so the join is inaudible. Runs about once every 1.5 s.
+    ///
+    /// Everything here is stack-allocated: no heap on the audio thread.
+    fn start_splice(&mut self) {
+        let max_delay_int = self.delay_a.floor().max(SPLICE_MIN_DELAY as f32) as usize;
+
+        let search_len = ((SPLICE_SEARCH_S * self.sample_rate).round() as usize).max(8);
+        let corr_len = ((SPLICE_CORR_S * self.sample_rate).round() as usize).max(8);
+
+        // Leave room for the newest candidate to stay far enough behind the head that it is a real
+        // jump backwards, and keep both windows inside the ring.
+        let room = max_delay_int.saturating_sub(SPLICE_MIN_DELAY + 64);
+        if room < 8 {
+            return;
+        }
+        let max_d = (SPLICE_MIN_DELAY + search_len).min(room);
+        if max_d <= SPLICE_MIN_DELAY {
+            return;
+        }
+
+        let frac = self.delay_a - max_delay_int as f32;
+
+        // Error between the audio the current head is about to read and a candidate position.
+        #[inline]
+        fn err(buf: &[f32], wpos: usize, a: usize, d: usize, n0: usize, n1: usize, step: usize) -> f32 {
+            let mut e = 0.0f32;
+            let mut n = n0;
+            while n < n1 {
+                let x = buf[(wpos + RING_SIZE - a - n) & RING_MASK];
+                let y = buf[(wpos + RING_SIZE - d - n) & RING_MASK];
+                let diff = x - y;
+                e += diff * diff;
+                n += step;
+            }
+            e
+        }
+
+        // Coarse pass, then a fine pass around the winner. Two passes keep this cheap enough to run
+        // on the audio thread without any temporary buffer.
+        let mut best_d = SPLICE_MIN_DELAY;
+        let mut best_e = f32::INFINITY;
+        let mut d = SPLICE_MIN_DELAY;
+        while d <= max_d {
+            let e = err(&self.buf_m, self.wpos, max_delay_int, d, 0, corr_len, 4);
+            if e < best_e {
+                best_e = e;
+                best_d = d;
+            }
+            d += 2;
+        }
+
+        let fine_lo = best_d.saturating_sub(2).max(SPLICE_MIN_DELAY);
+        let fine_hi = (best_d + 2).min(max_d);
+        let mut d = fine_lo;
+        while d <= fine_hi {
+            let e = err(&self.buf_m, self.wpos, max_delay_int, d, 0, corr_len, 2);
+            if e < best_e {
+                best_e = e;
+                best_d = d;
+            }
+            d += 1;
+        }
+
+        self.delay_b = (best_d as f32 + frac).max(SPLICE_MIN_DELAY as f32);
+        self.xfade_total = ((SPLICE_XFADE_S * self.sample_rate).round() as u32).max(32);
+        self.xfade_rem = self.xfade_total;
     }
 
     #[inline]

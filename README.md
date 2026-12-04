@@ -103,7 +103,7 @@ Done. The parameters already come with the right defaults.
 | **Max Detect** | 447 Hz | Ceiling of the range (covers 440, 442, 444, 446). |
 | **Deadzone** | 2 Hz | Margin around the target considered "already fine". |
 | **Confidence** | 0.25 | How certain it must be before acting. Raise it if it triggers on speech over music. |
-| **Window** | 50 ms | Grain size of the pitch shifter. |
+| **Window** | 35 ms | How far the read head may drift before it is spliced back. Lower means less latency, more frequent splices. |
 | **Bypass** | off | Bit-exact passthrough. |
 
 **The defaults exist to avoid touching anything already at 432.** If you tune them, `Min Detect` is
@@ -158,7 +158,8 @@ Design details, and the defects that were found and fixed along the way, are in
 
 - **The pitch shifter is for listening**, not mastering. It can be audible on exposed solo piano or a
   close-mic vocal. Improving it (for instance with `signalsmith-stretch`) is on the list.
-- **It adds latency** of about 120 ms. Irrelevant for listening; relevant if you compare A/B.
+- **It adds latency** of about 25 ms on average (12-35 ms, depending on where the read head is).
+  Irrelevant for listening, and small enough not to desync lips when watching something.
 - **Equalizer APO ignores the reported latency**, so there is no automatic compensation.
 - **It cannot tell keys apart.** Below ~425 Hz and above ~450 Hz the measurement becomes ambiguous by
   construction of the temperament (418 Hz and 442.85 Hz are the same signal). Those regions pass

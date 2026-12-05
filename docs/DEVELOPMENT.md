@@ -132,6 +132,8 @@ into the **VST plugin** field instead:
 %LOCALAPPDATA%\Programs\Common\VST3\auto432.vst3
 ```
 
+![Equalizer APO Configuration Editor with the VST plugin field highlighted and the folder button crossed out](../assets/eqapo-path-field.png)
+
 This cost real debugging time: the button looks like the obvious way in, and it is the wrong one.
 If you would rather not touch the editor at all, `tools\Install-Auto432.ps1` writes the line for you.
 

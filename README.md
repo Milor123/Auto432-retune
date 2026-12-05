@@ -118,9 +118,10 @@ To remove it later, double-click `Uninstall-Auto432.cmd`.
    C:\Users\<your user>\AppData\Local\Programs\Common\VST3\auto432.vst3
    ```
 
-   The browse button expects a *file* and fails on a VST3 bundle, which is a folder. This is the step
-   almost everyone gets stuck on:
-   > the field wants the path to the `auto432.vst3` **folder**, not to any file inside it.
+   <img src="assets/eqapo-path-field.png" alt="Equalizer APO Configuration Editor: the VST plugin field highlighted, with the folder button crossed out" width="500">
+
+   The browse button opens a *file* picker, and a VST3 bundle is a **folder**, so it cannot find it.
+   This is the step almost everyone gets stuck on: paste the path, don't browse.
 
 7. Save.
 

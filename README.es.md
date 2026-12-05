@@ -119,9 +119,10 @@ Para sacarlo después, doble clic en `Uninstall-Auto432.cmd`.
    C:\Users\<tu usuario>\AppData\Local\Programs\Common\VST3\auto432.vst3
    ```
 
-   Ese botón espera un *archivo* y falla con un bundle VST3, que es una carpeta. Es el paso donde casi
-   todos se trabancan:
-   > el campo quiere la ruta de la **carpeta** `auto432.vst3`, no la de ningún archivo de adentro.
+   <img src="assets/eqapo-path-field.png" alt="Configuration Editor de Equalizer APO: el campo VST plugin resaltado y el botón de carpeta tachado" width="500">
+
+   Ese botón abre un selector de *archivos*, y un bundle VST3 es una **carpeta**, así que no la
+   encuentra nunca. Es el paso donde casi todos se trabancan: pegá la ruta, no uses el botón.
 
 7. Guardá.
 

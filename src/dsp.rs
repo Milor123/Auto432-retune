@@ -1,4 +1,4 @@
-//! Auto432 DSP engine: A4 reference estimation plus a constant-power pitch shifter.
+//! Auto432 DSP engine: A4 reference estimation plus a single-head splice pitch shifter.
 //!
 //! # Estimating A4
 //!

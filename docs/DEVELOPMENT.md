@@ -124,6 +124,17 @@ Copy-Item -Recurse -Force "target\bundled\auto432.vst3" $dest
 Then add it in Equalizer APO's Configuration Editor. **Copying the folder is not enough** — the host
 reference lives in `config.txt`, and it is written by the GUI.
 
+**Do not use the browse (...) button.** It opens a file picker, and a VST3 bundle is a *folder*, so
+the picker either refuses it or produces a path the host cannot use. Type or paste the bundle path
+into the **VST plugin** field instead:
+
+```
+%LOCALAPPDATA%\Programs\Common\VST3\auto432.vst3
+```
+
+This cost real debugging time: the button looks like the obvious way in, and it is the wrong one.
+If you would rather not touch the editor at all, `tools\Install-Auto432.ps1` writes the line for you.
+
 `ClassUID` in that line is the hex of `VST3_CLASS_ID`:
 
 ```

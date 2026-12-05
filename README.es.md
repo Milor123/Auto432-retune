@@ -51,7 +51,7 @@ Auto432 mide primero. Esa es toda la diferencia:
 | Cambia de tema | sigue aplicando el mismo desplazamiento | re-mide en ~1.4 s |
 
 El respaldo está en la arquitectura, no en la buena voluntad: el rango de captura arranca en 435 Hz y
-el ratio de corrección está limitado a `(0.92, 1.0]`, así que **el plugin no puede subir la afinación
+el ratio de corrección tiene techo en `1.0`, así que **el plugin no puede subir la afinación
 ni bajar algo que ya esté en el objetivo**. Hay tests que lo verifican midiendo el audio renderizado
 por FFT.
 
@@ -60,6 +60,8 @@ testear o entender las decisiones de implementación, [`docs/DEVELOPMENT.md`](do
 
 ## Instalación
 
+Dos pasos. El segundo es un doble clic.
+
 ### 1. El host: Equalizer APO con VST3
 
 El Equalizer APO original **no soporta VST3**. Necesitás un fork que sí:
@@ -67,47 +69,73 @@ El Equalizer APO original **no soporta VST3**. Necesitás un fork que sí:
 **[Mixomo/EqAPO64_with_VST3_support](https://github.com/Mixomo/EqAPO64_with_VST3_support/releases)** —
 descargalo e instalalo desde su página de Releases. Es con el que se probó este plugin.
 
-Si ya cargás algún VST3 en tu APO, ya lo tenés.
-
-Para verificar que es el correcto, mirá si existe esta carpeta:
+¿Ya lo tenés? Fijate si existe este archivo:
 
 ```
-C:\Program Files\EqualizerAPO\VSTPlugins\
+C:\Program Files\EqualizerAPO\EqApoOutProcHost.exe
 ```
 
-Si no existe, tu versión no soporta VST3.
+Ese ejecutable es el host de plugins out-of-process, que sólo trae el fork con VST3. La carpeta
+`VSTPlugins\` **no** sirve como prueba: el Equalizer APO oficial también la crea.
 
-### 2. El plugin
+### 2. El plugin: descargar y doble clic
 
-**Opción A — release compilada** (no necesitás compilar nada)
+1. Descargá `auto432-vst3.zip` de [Releases](../../releases).
+2. **Descomprimí el zip completo** en cualquier lado, y hacé doble clic en **`Install-Auto432.cmd`**.
 
-1. Bajá `auto432-vst3.zip` desde [Releases](../../releases).
-2. Descomprimí `auto432.vst3` en:
+Eso es todo. El instalador copia el plugin donde Equalizer APO lo busca, verifica que tu build
+soporte VST3, lo engancha en la configuración y comprueba el resultado. Maneja actualizaciones
+(incluso cuando el servicio de audio tiene el archivo bloqueado) y sabe deshacerse.
+
+No descarga ni instala nada a tus espaldas. Es PowerShell en texto plano que podés leer antes de
+correrlo, y sólo toca la carpeta del plugin y un archivo chico en la configuración de Equalizer APO.
+Todo archivo que modifica lo respalda antes con un timestamp.
+
+Para sacarlo después, doble clic en `Uninstall-Auto432.cmd`.
+
+<details>
+<summary><b>Instalación manual</b> (si preferís hacerlo vos)</summary>
+
+**Opción A — release ya compilado**
+
+1. Descargá `auto432-vst3.zip` de [Releases](../../releases).
+2. Extraé la carpeta `auto432.vst3` en:
    ```
    %LOCALAPPDATA%\Programs\Common\VST3\
    ```
-   La ruta completa suele ser `C:\Users\<tu usuario>\AppData\Local\Programs\Common\VST3\`.
+   La ruta completa suele ser `C:\Users\<tu usuario>\AppData\Local\Programs\Common\VST3\`. Ojo con la
+   de `%LOCALAPPDATA%`, no `C:\Program Files\Common Files\VST3`.
 3. Tiene que quedar así:
    ```
    auto432.vst3\Contents\x86_64-win\auto432.vst3
    auto432.vst3\Contents\Resources\moduleinfo.json
    ```
+4. Abrí **Equalizer APO → Configuration Editor**.
+5. **+** → **Plugins** → **VSTPlugin**.
+6. En el campo **VST plugin**, **pegá la ruta de la carpeta** — no aprietes el botón de los puntos
+   suspensivos (...):
+
+   ```
+   C:\Users\<tu usuario>\AppData\Local\Programs\Common\VST3\auto432.vst3
+   ```
+
+   Ese botón espera un *archivo* y falla con un bundle VST3, que es una carpeta. Es el paso donde casi
+   todos se trabancan:
+   > el campo quiere la ruta de la **carpeta** `auto432.vst3`, no la de ningún archivo de adentro.
+
+7. Guardá.
 
 **Opción B — compilar desde el código**
 
-Un solo bloque, al final del README: [Compilar desde el código](#compilar-desde-el-código).
+Un bloque único al final: [Compilar desde el código](#compilar-desde-el-código).
 
-### 3. Cargarlo
+> Si el plugin no aparece en la lista, revisá que hayas copiado la carpeta completa, incluido
+> `Contents\Resources\moduleinfo.json`. Sin ese archivo el host no lo lista.
+>
+> Instalar a mano y después correr el instalador es seguro: detecta la entrada existente y la mueve,
+> en vez de agregar una segunda copia del plugin.
 
-1. Abrí **Equalizer APO → Configuration Editor**.
-2. Botón **+** → **Plugins** → **VSTPlugin**.
-3. Elegí la **carpeta** `auto432.vst3` (no el archivo de adentro).
-4. Guardá.
-
-Listo. Los parámetros ya vienen en los valores correctos.
-
-> Si el plugin no aparece en la lista, revisá que hayas copiado la carpeta entera, con
-> `Contents\Resources\moduleinfo.json` adentro. Sin ese archivo el host no lo enumera.
+</details>
 
 ## Parámetros
 
@@ -174,7 +202,7 @@ en [`android/README.md`](android/README.md).
 
 Dos cosas a tener en cuenta de entrada: necesita una compilación de JamesDSP con las funciones nativas
 `fft_real` / `fft_permute` (las actuales las tienen), y **nada en Android está medido numéricamente** —
-ahí no hay un lector de Hz comparable al monitor de acá abajo. Se confirmó que anda bien y que no tiene
+ahí no hay un lector de Hz comparable al monitor de acá arriba. Se confirmó que anda bien y que no tiene
 el artefacto de doble voz, escuchándolo en un dispositivo real.
 
 ## Cómo funciona

@@ -60,6 +60,8 @@ For how it measures, see [`docs/TECHNICAL.md`](docs/TECHNICAL.md). To build, tes
 
 ## Installation
 
+Two steps. The second one is a double-click.
+
 ### 1. The host: a VST3-capable Equalizer APO
 
 The original Equalizer APO **does not support VST3**. You need a fork that does:
@@ -67,45 +69,72 @@ The original Equalizer APO **does not support VST3**. You need a fork that does:
 **[Mixomo/EqAPO64_with_VST3_support](https://github.com/Mixomo/EqAPO64_with_VST3_support/releases)** —
 download and install from its Releases page. It is the one this plugin was tested with.
 
-If you already load any VST3 in your APO, you already have it. To check, look for this folder:
+Already have it? Check for this file:
 
 ```
-C:\Program Files\EqualizerAPO\VSTPlugins\
+C:\Program Files\EqualizerAPO\EqApoOutProcHost.exe
 ```
 
-If it does not exist, your build does not support VST3.
+That executable is the out-of-process plugin host, which only the VST3 fork ships. The `VSTPlugins\`
+folder is **not** a valid test: the official Equalizer APO creates it too.
 
-### 2. The plugin
-
-**Option A — prebuilt release** (nothing to compile)
+### 2. The plugin: download and double-click
 
 1. Download `auto432-vst3.zip` from [Releases](../../releases).
-2. Extract `auto432.vst3` into:
+2. **Extract the whole zip** anywhere, then double-click **`Install-Auto432.cmd`**.
+
+That is it. The installer copies the plugin where Equalizer APO looks for it, checks that the
+Equalizer APO build supports VST3, wires the plugin into the configuration, and verifies the result.
+It handles upgrades (including a plugin file locked by the audio service) and can undo itself.
+
+Nothing is downloaded or installed behind your back. It is plain PowerShell you can read first, and
+it only touches the plugin folder and one small file in Equalizer APO's config directory. Every file
+it modifies is backed up with a timestamp first.
+
+To remove it later, double-click `Uninstall-Auto432.cmd`.
+
+<details>
+<summary><b>Manual installation</b> (if you would rather do it yourself)</summary>
+
+**Option A — prebuilt release**
+
+1. Download `auto432-vst3.zip` from [Releases](../../releases).
+2. Extract the `auto432.vst3` folder into:
    ```
    %LOCALAPPDATA%\Programs\Common\VST3\
    ```
-   The full path is usually `C:\Users\<your user>\AppData\Local\Programs\Common\VST3\`.
+   The full path is usually `C:\Users\<your user>\AppData\Local\Programs\Common\VST3\`. Note the
+   `%LOCALAPPDATA%` one, not `C:\Program Files\Common Files\VST3`.
 3. It must end up like this:
    ```
    auto432.vst3\Contents\x86_64-win\auto432.vst3
    auto432.vst3\Contents\Resources\moduleinfo.json
    ```
+4. Open **Equalizer APO → Configuration Editor**.
+5. **+** → **Plugins** → **VSTPlugin**.
+6. In the **VST plugin** field, **type or paste the folder path** — do not press the browse (...) button:
+
+   ```
+   C:\Users\<your user>\AppData\Local\Programs\Common\VST3\auto432.vst3
+   ```
+
+   The browse button expects a *file* and fails on a VST3 bundle, which is a folder. This is the step
+   almost everyone gets stuck on:
+   > the field wants the path to the `auto432.vst3` **folder**, not to any file inside it.
+
+7. Save.
 
 **Option B — build from source**
 
 One copy-paste block at the end: [Building from source](#building-from-source).
 
-### 3. Load it
-
-1. Open **Equalizer APO → Configuration Editor**.
-2. **+** → **Plugins** → **VSTPlugin**.
-3. Choose the `auto432.vst3` **folder** (not the file inside it).
-4. Save.
-
-Done. The parameters already come with the right defaults.
-
 > If the plugin does not show up in the list, check that you copied the whole folder, including
 > `Contents\Resources\moduleinfo.json`. Without that file the host does not enumerate it.
+>
+> Installing by hand and then running the installer later is safe: it notices the existing entry and
+> moves it, rather than adding a second copy of the plugin.
+
+</details>
 
 ## Parameters
 
@@ -169,7 +198,7 @@ panel. Full instructions and an honest account of what is and is not verified ar
 
 Two things to know up front: it needs a JamesDSP build with the native `fft_real` / `fft_permute`
 functions (current builds have them), and **nothing on Android has been measured numerically** — there
-is no Hz readout there comparable to the monitor below. It was confirmed to run correctly, and to be
+is no Hz readout there comparable to the monitor above. It was confirmed to run correctly, and to be
 free of the double-voice artefact, by listening on a real device.
 
 ## How it works
@@ -180,7 +209,9 @@ reference, and the circular concentration of those deviations says how in-tune a
 playing is.
 
 If the estimate is firm and falls inside the capture range, it applies `432 / A4` with a
-constant-power pitch shifter. Otherwise it passes the audio through untouched.
+single-head splice shifter: one read head that drifts backwards and is periodically re-aligned
+forward at a position where the waveform matches, so at any moment there is only one copy of the
+signal playing. Otherwise it passes the audio through untouched.
 
 Design details, and the defects that were found and fixed along the way, are in
 [`docs/TECHNICAL.md`](docs/TECHNICAL.md).

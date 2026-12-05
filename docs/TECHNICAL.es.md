@@ -129,12 +129,13 @@ Un único punto, `apply_lock_decision()`, decide si el shifter corre. Todos los 
 ```rust
 si locked_a4 es None                        → bypass
 si a4 > target + deadzone
-   && min_detect <= a4 <= max_detect        → activar, ratio = (target/a4).clamp(0.92, 1.0)
+   && min_detect <= a4 <= max_detect        → activar, ratio = (target/a4).clamp(min_ratio, 1.0)
 si no                                       → bypass
 ```
 
-El `clamp(0.92, 1.0)` es una **guarda de dirección**: el ratio nunca puede superar 1.0, así que el
-plugin sólo puede bajar el tono, jamás subirlo. Es imposible que suba la afinación de algo.
+El techo `1.0` es una **guarda de dirección**: el ratio nunca puede superar 1.0, así que el plugin
+sólo puede bajar el tono, jamás subirlo. Es imposible que suba la afinación de algo. El piso se deriva
+de `max_detect_hz`, no es una constante.
 
 ## El pitch shifter
 

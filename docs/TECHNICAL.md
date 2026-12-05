@@ -128,12 +128,13 @@ A single point, `apply_lock_decision()`, decides whether the shifter runs. Every
 ```rust
 if locked_a4 is None                        → bypass
 if a4 > target + deadzone
-   && min_detect <= a4 <= max_detect        → engage, ratio = (target/a4).clamp(0.92, 1.0)
+   && min_detect <= a4 <= max_detect        → engage, ratio = (target/a4).clamp(min_ratio, 1.0)
 otherwise                                   → bypass
 ```
 
-The `clamp(0.92, 1.0)` is a **direction guard**: the ratio can never exceed 1.0, so the plugin can
-only lower pitch, never raise it. It is impossible for it to sharpen anything.
+The ceiling of `1.0` is a **direction guard**: the ratio can never exceed 1.0, so the plugin can only
+lower pitch, never raise it. It is impossible for it to sharpen anything. The floor is derived from
+`max_detect_hz` (see below) rather than hardcoded.
 
 ## The pitch shifter
 

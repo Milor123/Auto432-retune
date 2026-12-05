@@ -180,11 +180,38 @@ Requires Python 3.14 (not 3.15 — `soundcard` depends on `cffi`, which has no b
    cargo xtask bundle auto432 --release
    python tools/finish_bundle.py
    ```
-3. Zip `target\bundled\auto432.vst3` — the folder, not its contents, so the archive extracts to
-   `auto432.vst3\Contents\...`.
-4. ```powershell
-   gh release create v0.1.0 "path\to\auto432-vst3.zip#auto432-vst3.zip" --title "Auto432 v0.1.0" --notes-file notes.md
+3. Build the release zip. It must contain the plugin **and** the installers, or the README will tell
+   people to double-click a file that is not there:
+   ```powershell
+   $stage = "$env:TEMP\auto432-stage"
+   Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+   New-Item -ItemType Directory $stage | Out-Null
+   Copy-Item "target\bundled\auto432.vst3" $stage -Recurse
+   Copy-Item "tools\Install-Auto432.cmd","tools\Install-Auto432.ps1","tools\Uninstall-Auto432.cmd" $stage
+   Compress-Archive -Path "$stage\*" -DestinationPath "auto432-vst3.zip" -Force
    ```
+   Unzip the result once and confirm the three `.cmd`/`.ps1` files sit at the top level next to
+   `auto432.vst3`.
+4. Create the release with both assets. The Android script goes separately, renamed, so phone users
+   can grab it without browsing the repository:
+   ```powershell
+   gh release create v0.4.0 "auto432-vst3.zip#auto432-vst3.zip" "android\auto432_adaptativo.eel#auto432-android.eel" --title "Auto432 v0.4.0" --notes-file notes.md
+   ```
+5. **Verify the assets, not just that they exist.** The Android asset is a copy, so it can drift from
+   the file in `android/`. Download it and compare hashes:
+   ```powershell
+   gh release download v0.4.0 -p "auto432-android.eel" -O downloaded.eel
+   certutil -hashfile downloaded.eel SHA256
+   certutil -hashfile "android\auto432_adaptativo.eel" SHA256
+   Remove-Item downloaded.eel
+   ```
+   The two hashes must match. If they differ the release is stale; fix it with
+   `gh release upload v0.4.0 "android\auto432_adaptativo.eel#auto432-android.eel" --clobber`.
+
+   Two things that do **not** work here, both tried: `Get-FileHash` is missing from Windows PowerShell
+   5.1, and a missing cmdlet makes `(a).Hash -eq (b).Hash` compare two empty strings, which reports a
+   confident `True`. `fc /b` needs the space and prints nothing at all on success, which reads like a
+   broken command.
 
 ## Layout
 

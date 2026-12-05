@@ -10,6 +10,8 @@ running inside **JamesDSP** on Android.
 android/auto432_adaptativo.eel   the whole thing: one plain-text file
 ```
 
+Releases attach it as `auto432-android.eel`, alongside the Windows `auto432-vst3.zip`.
+
 ---
 
 ## What this is, honestly
@@ -43,7 +45,13 @@ If you want numbers rather than ears, the Windows build is the one that has them
 
 ## Install
 
-1. Copy `auto432_adaptativo.eel` to the phone.
+**Download it from the [latest release](../../releases/latest)** as `auto432-android.eel` — it is
+attached there next to the Windows zip, so you do not have to hunt through the repository on a phone.
+
+The file in this folder, `auto432_adaptativo.eel`, is the same file byte for byte; the release asset
+is only renamed.
+
+1. Copy `auto432-android.eel` to the phone.
 2. Open JamesDSP → **LiveProg** (or *Convolver/LiveProg* section, depending on the build).
 3. Load the file.
 4. Enable the effect.

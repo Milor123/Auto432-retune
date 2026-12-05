@@ -17,8 +17,19 @@ Esa es toda la diferencia con los plugins que bajan todo sin mirar: no adivina, 
 voz / ruido  →  no la toca        (no hay afinación que corregir)
 ```
 
-> **Requisito:** necesitás un **Equalizer APO con soporte VST3**. El Equalizer APO oficial no carga
-> plugins VST3. Ver [instalación](#instalación).
+**Dos plataformas, un mismo motor:**
+
+| | Windows | Android |
+| --- | --- | --- |
+| Qué corrés | plugin VST3 en Equalizer APO | script EEL2 en JamesDSP |
+| Carpeta | este README | [`android/`](android/README.md) |
+| Cómo está verificado | 15 tests, FFT de la salida renderizada | a oído, en un teléfono real |
+
+La versión de Windows es la que tiene mediciones detrás. El port de Android es traducción directa del
+mismo motor; en [`android/README.md`](android/README.md) está exactamente qué está verificado y qué no.
+
+> **Requisito en Windows:** necesitás un **Equalizer APO con soporte VST3**. El Equalizer APO oficial
+> no carga plugins VST3. Ver [instalación](#instalación).
 
 ---
 
@@ -51,8 +62,12 @@ testear o entender las decisiones de implementación, [`docs/DEVELOPMENT.md`](do
 
 ### 1. El host: Equalizer APO con VST3
 
-El Equalizer APO original **no soporta VST3**. Necesitás el fork que sí lo hace (el mismo que usa
-Mixomo). Si ya cargás algún VST3 en tu APO, ya lo tenés.
+El Equalizer APO original **no soporta VST3**. Necesitás un fork que sí:
+
+**[Mixomo/EqAPO64_with_VST3_support](https://github.com/Mixomo/EqAPO64_with_VST3_support/releases)** —
+descargalo e instalalo desde su página de Releases. Es con el que se probó este plugin.
+
+Si ya cargás algún VST3 en tu APO, ya lo tenés.
 
 Para verificar que es el correcto, mirá si existe esta carpeta:
 
@@ -143,6 +158,24 @@ uv run tools/a4_monitor.py --device "PA248QV"
 ```
 
 Más detalle en [`tools/README.md`](tools/README.md).
+
+## Android (JamesDSP)
+
+Hay un port del mismo motor para Android, como un único script EEL2 que corre dentro de
+[JamesDSP](https://github.com/james34602/JamesDSPManager):
+
+```
+android/auto432_adaptativo.eel
+```
+
+Mismo estimador, mismo shifter de un solo cabezal, mismos parámetros. Se instala desde el panel
+**LiveProg** de JamesDSP. Instrucciones completas y un relato honesto de qué está verificado y qué no
+en [`android/README.md`](android/README.md).
+
+Dos cosas a tener en cuenta de entrada: necesita una compilación de JamesDSP con las funciones nativas
+`fft_real` / `fft_permute` (las actuales las tienen), y **nada en Android está medido numéricamente** —
+ahí no hay un lector de Hz comparable al monitor de acá abajo. Se confirmó que anda bien y que no tiene
+el artefacto de doble voz, escuchándolo en un dispositivo real.
 
 ## Cómo funciona
 

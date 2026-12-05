@@ -17,8 +17,19 @@ measures.
 speech/noise →  untouched       (no tuning to correct)
 ```
 
-> **Requirement:** you need a **VST3-capable Equalizer APO**. The official Equalizer APO does not load
-> VST3 plugins. See [installation](#installation).
+**Two platforms, one engine:**
+
+| | Windows | Android |
+| --- | --- | --- |
+| What you run | VST3 plugin in Equalizer APO | EEL2 script in JamesDSP |
+| Folder | this README | [`android/`](android/README.md) |
+| Verified how | 15 tests, FFT of the rendered output | by ear on a real phone |
+
+The Windows build is the one with measurements behind it. The Android port is a direct translation of
+the same engine; see [`android/README.md`](android/README.md) for exactly what is and is not verified.
+
+> **Windows requirement:** you need a **VST3-capable Equalizer APO**. The official Equalizer APO does
+> not load VST3 plugins. See [installation](#installation).
 
 ---
 
@@ -40,9 +51,9 @@ Auto432 measures first. That is the whole difference:
 | Track changes | keeps applying the same shift | re-measures in ~1.4 s |
 
 The guarantee is architectural, not a matter of good intentions: the capture range starts at 435 Hz
-and the correction ratio is clamped to `(0.92, 1.0]`, so **the plugin cannot raise the pitch and
-cannot lower anything that is already at the target**. Tests verify this by measuring the rendered
-audio with an FFT.
+and the correction ratio is capped at `1.0`, so **the plugin cannot raise the pitch and cannot lower
+anything that is already at the target**. Tests verify this by measuring the rendered audio with an
+FFT.
 
 For how it measures, see [`docs/TECHNICAL.md`](docs/TECHNICAL.md). To build, test or work on it, see
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
@@ -51,10 +62,12 @@ For how it measures, see [`docs/TECHNICAL.md`](docs/TECHNICAL.md). To build, tes
 
 ### 1. The host: a VST3-capable Equalizer APO
 
-The original Equalizer APO **does not support VST3**. You need the fork that does (the one Mixomo
-uses). If you already load any VST3 in your APO, you already have it.
+The original Equalizer APO **does not support VST3**. You need a fork that does:
 
-To check, look for this folder:
+**[Mixomo/EqAPO64_with_VST3_support](https://github.com/Mixomo/EqAPO64_with_VST3_support/releases)** —
+download and install from its Releases page. It is the one this plugin was tested with.
+
+If you already load any VST3 in your APO, you already have it. To check, look for this folder:
 
 ```
 C:\Program Files\EqualizerAPO\VSTPlugins\
@@ -140,6 +153,24 @@ uv run tools/a4_monitor.py --device "PA248QV"
 ```
 
 More detail in [`tools/README.md`](tools/README.md).
+
+## Android (JamesDSP)
+
+There is a port of the same engine for Android, as a single EEL2 script that runs inside
+[JamesDSP](https://github.com/james34602/JamesDSPManager):
+
+```
+android/auto432_adaptativo.eel
+```
+
+Same estimator, same single-head shifter, same parameters. Install it through JamesDSP's **LiveProg**
+panel. Full instructions and an honest account of what is and is not verified are in
+[`android/README.md`](android/README.md).
+
+Two things to know up front: it needs a JamesDSP build with the native `fft_real` / `fft_permute`
+functions (current builds have them), and **nothing on Android has been measured numerically** — there
+is no Hz readout there comparable to the monitor below. It was confirmed to run correctly, and to be
+free of the double-voice artefact, by listening on a real device.
 
 ## How it works
 

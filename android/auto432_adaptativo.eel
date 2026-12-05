@@ -1,0 +1,634 @@
+desc: Auto432 Adaptativo v3 (Detector A4 + WSOLA)
+
+targetHz:432<415,444,0.5>Afinacion destino (Hz)
+minDetectHz:435<433,441,0.5>Minimo deteccion (Hz)
+maxDetectHz:447<441,450,0.5>Maximo deteccion (Hz)
+deadzoneHz:2<0.5,4,0.5>Zona muerta (Hz)
+confThresh:0.25<0.15,0.80,0.05>Confianza minima (R)
+windowMs:38<25,80,1>Ventana WSOLA (ms)
+forceBypass:0<0,1,1>Bypass forzado (0/1)
+
+@init
+// --- Funciones auxiliares (sin return, sintaxis EEL2 pura) ---
+
+function wrapCents(c) local(x) (
+  x = c + 50.0;
+  x -= 100.0 * floor(x * 0.01);
+  x - 50.0;
+);
+
+function resetLockAccumulators() (
+  lockC = 0.0;
+  lockS = 0.0;
+  lockN = 0;
+  relockC = 0.0;
+  relockS = 0.0;
+  relockN = 0;
+  hasLock = 0;
+  lockedCents = 0.0;
+  lockedA4 = 0.0;
+);
+
+function applyLockDecision() local(aboveDead, inRange, minRatio, r) (
+  hasLock == 0 ? (
+    targetWet = 0.0;
+    targetRatio = 1.0;
+  ) : (
+    aboveDead = lockedA4 > (targetHz + deadzoneHz);
+    inRange = (lockedA4 >= minDetectHz) && (lockedA4 <= maxDetectHz);
+    (aboveDead && inRange) ? (
+      minRatio = max(targetHz / max(maxDetectHz, targetHz), 0.85);
+      r = targetHz / lockedA4;
+      r < minRatio ? r = minRatio;
+      r > 1.0 ? r = 1.0;
+      targetRatio = r;
+      targetWet = 1.0;
+    ) : (
+      targetWet = 0.0;
+      targetRatio = 1.0;
+    );
+  );
+);
+
+function emaCenterCents() (
+  emaW <= 0.000001 ? 0.0 : atan2(emaS, emaC) * RAD_TO_CENTS;
+);
+
+function readHermite(del) local(rpos, i0f, f, i0, im1, i1, i2, xm1, x0, x1, x2, c1, c2, c3) (
+  rpos = wpos - del;
+  i0f = floor(rpos);
+  f = rpos - i0f;
+
+  i0 = (i0f + RING_SIZE) & RING_MASK;
+  im1 = (i0 + RING_SIZE - 1) & RING_MASK;
+  i1 = (i0 + 1) & RING_MASK;
+  i2 = (i0 + 2) & RING_MASK;
+
+  xm1 = bufL[im1]; x0 = bufL[i0]; x1 = bufL[i1]; x2 = bufL[i2];
+  c1 = 0.5 * (x1 - xm1);
+  c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+  c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+  hOutL = ((c3 * f + c2) * f + c1) * f + x0;
+
+  xm1 = bufR[im1]; x0 = bufR[i0]; x1 = bufR[i1]; x2 = bufR[i2];
+  c1 = 0.5 * (x1 - xm1);
+  c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+  c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+  hOutR = ((c3 * f + c2) * f + c1) * f + x0;
+);
+
+function spliceErr(anchorW, aDel, dDel, len, step) local(e, n, iters, idxA, idxD, diff) (
+  e = 0.0;
+  n = 0;
+  iters = floor((len + step - 1) / step);
+  loop(iters,
+    idxA = (anchorW + RING_SIZE - aDel - n) & RING_MASK;
+    idxD = (anchorW + RING_SIZE - dDel - n) & RING_MASK;
+    diff = bufM[idxA] - bufM[idxD];
+    e += diff * diff;
+    n += step;
+  );
+  e;
+);
+
+function analyzeHop() local(
+  rms, n1, i, j, k, re, im, bandPower, maxMag, m, absGate, peakPower,
+  idx, t, p, q, minIdx, minVal, v, bg, a, b, c, denom, delta, freq, pm1, pp1,
+  tonalRatio, hopIsTonal, cHop, sHop, wHop, cents, theta, pw, unitC, unitS,
+  rLock, currentC, drift, smoothed, rRelock
+) (
+  rms = sqrt(hopEnergy / HOP_SIZE);
+
+  rms < 0.003 ? (
+    silenceHops += 1;
+    silenceHops > 1.5 * hopsPerSec ? (
+      resetLockAccumulators();
+      musicHops = 0;
+      nonMusicHops = 0;
+      relockHops = 0;
+      emaC = 0.0;
+      emaS = 0.0;
+      emaW = 0.0;
+      rTime = 0.0;
+      partialsLen = 0;
+    );
+    applyLockDecision();
+  ) : (
+    silenceHops = 0;
+    partialsLen = 0;
+
+    // Copiar ventana Blackman-Harris en dos bloques lineales al buffer FFT
+    n1 = FFT_SIZE - monoWpos;
+    i = 0;
+    loop(n1,
+      fftBuf[i] = monoRing[monoWpos + i] * winBuf[i];
+      i += 1;
+    );
+    j = 0;
+    loop(monoWpos,
+      fftBuf[n1 + j] = monoRing[j] * winBuf[n1 + j];
+      j += 1;
+    );
+
+    // FFT real nativa de JamesDSP
+    fft_real(fftBuf, FFT_SIZE);
+    fft_permute(fftBuf, HALF_FFT);
+
+    // Magnitudes solo en la banda util + margen de piso local
+    k = magLo;
+    loop(magHi - magLo + 1,
+      re = fftBuf[2 * k];
+      im = fftBuf[2 * k + 1];
+      magBuf[k] = sqrt(re * re + im * im);
+      k += 1;
+    );
+
+    // Potencia de banda y compuerta absoluta (-40 dB del pico maximo)
+    bandPower = 0.0;
+    maxMag = 0.0;
+    k = loBin;
+    loop(hiBin - loBin + 1,
+      m = magBuf[k];
+      bandPower += m * m;
+      m > maxMag ? maxMag = m;
+      k += 1;
+    );
+    absGate = max(maxMag * 0.01, 0.00001);
+
+    // Deteccion de parciales con piso local por percentil 40 (26 taps)
+    peakPower = 0.0;
+    k = loBin;
+    loop(hiBin - loBin + 1,
+      m = magBuf[k];
+      (m > magBuf[k - 1]) && (m >= magBuf[k + 1]) && (m >= absGate) ? (
+        idx = 0;
+        t = k - BG_GUARD_BINS - BG_TAPS_SIDE;
+        loop(BG_TAPS_SIDE,
+          bgBuf[idx] = magBuf[t];
+          idx += 1;
+          t += 1;
+        );
+        t = k + BG_GUARD_BINS + 1;
+        loop(BG_TAPS_SIDE,
+          bgBuf[idx] = magBuf[t];
+          idx += 1;
+          t += 1;
+        );
+
+        // Seleccion parcial hasta el indice 10 (percentil 40 de 26)
+        p = 0;
+        loop(11,
+          minIdx = p;
+          minVal = bgBuf[p];
+          q = p + 1;
+          loop(25 - p,
+            v = bgBuf[q];
+            v < minVal ? (
+              minVal = v;
+              minIdx = q;
+            );
+            q += 1;
+          );
+          minIdx != p ? (
+            bgBuf[minIdx] = bgBuf[p];
+            bgBuf[p] = minVal;
+          );
+          p += 1;
+        );
+        bg = max(bgBuf[10], 0.000000001);
+
+        (m / bg) > 4.5 ? (
+          // Refinamiento parabolico en log-magnitud
+          a = log(magBuf[k - 1] + 0.000000000001);
+          b = log(m + 0.000000000001);
+          c = log(magBuf[k + 1] + 0.000000000001);
+          denom = a - 2.0 * b + c;
+          delta = abs(denom) > 0.000000001 ? max(-0.5, min(0.5, 0.5 * (a - c) / denom)) : 0.0;
+
+          freq = (k + delta) * binHz;
+          partialsLen < MAX_PARTIALS ? (
+            partFreq[partialsLen] = freq;
+            partWeight[partialsLen] = sqrt(m / maxMag);
+            partialsLen += 1;
+            pm1 = magBuf[k - 1];
+            pp1 = magBuf[k + 1];
+            peakPower += pm1 * pm1 + m * m + pp1 * pp1;
+          );
+        );
+      );
+      k += 1;
+    );
+
+    // Compuerta de tonalidad del hop
+    tonalRatio = bandPower > 0.000000000001 ? max(0.0, min(1.0, peakPower / bandPower)) : 0.0;
+    hopIsTonal = (partialsLen > 0) && (tonalRatio >= 0.15);
+
+    // Decaimiento exponencial continuo
+    emaC *= emaDecay;
+    emaS *= emaDecay;
+    emaW *= emaDecay;
+    rTime = emaW > 0.000001 ? max(0.0, min(1.0, sqrt(emaC * emaC + emaS * emaS) / emaW)) : 0.0;
+
+    !hopIsTonal ? (
+      nonMusicHops += 1;
+      nonMusicHops > 2.5 * hopsPerSec ? (
+        resetLockAccumulators();
+        musicHops = 0;
+      );
+      applyLockDecision();
+    ) : (
+      nonMusicHops = 0;
+      musicHops += 1;
+
+      // Fasor unitario del hop sobre el circulo de 100 cents centrado en 438 Hz
+      cHop = 0.0;
+      sHop = 0.0;
+      wHop = 0.0;
+      p = 0;
+      loop(partialsLen,
+        cents = wrapCents(1200.0 * log(partFreq[p] / REF_CENTER_HZ) * INV_LN2);
+        theta = cents * CENTS_TO_RAD;
+        pw = partWeight[p];
+        cHop += pw * cos(theta);
+        sHop += pw * sin(theta);
+        wHop += pw;
+        p += 1;
+      );
+
+      wHop > 0.000000001 ? (
+        unitC = cHop / wHop;
+        unitS = sHop / wHop;
+
+        emaC += unitC;
+        emaS += unitS;
+        emaW += 1.0;
+        rTime = max(0.0, min(1.0, sqrt(emaC * emaC + emaS * emaS) / emaW));
+
+        hasLock == 0 ? (
+          // Acumulador circular plano (inmune al sesgo de vibrato)
+          lockC += unitC;
+          lockS += unitS;
+          lockN += 1;
+
+          musicHops >= 1.1 * hopsPerSec ? (
+            rLock = lockN > 0 ? sqrt(lockC * lockC + lockS * lockS) / lockN : 0.0;
+            rLock >= confThresh ? (
+              theta = atan2(lockS, lockC);
+              cents = wrapCents(theta * RAD_TO_CENTS);
+              lockedCents = cents;
+              lockedA4 = REF_CENTER_HZ * exp(cents * CENTS_TO_EXP);
+              hasLock = 1;
+            ) : (
+              lockC = 0.0;
+              lockS = 0.0;
+              lockN = 0;
+              musicHops = 0;
+            );
+          );
+        ) : (
+          currentC = wrapCents(emaCenterCents());
+          drift = wrapCents(currentC - lockedCents);
+
+          abs(drift) < 6.0 ? (
+            // Micro-seguimiento suave sobre la misma pista
+            smoothed = wrapCents(lockedCents + drift * 0.03);
+            lockedCents = smoothed;
+            lockedA4 = REF_CENTER_HZ * exp(smoothed * CENTS_TO_EXP);
+            relockC = 0.0;
+            relockS = 0.0;
+            relockN = 0;
+            relockHops = 0;
+          ) : (
+            // Cambio estable de afinacion: re-bloqueo plano en 1.4 s
+            relockC += unitC;
+            relockS += unitS;
+            relockN += 1;
+            relockHops += 1;
+
+            relockHops >= 1.4 * hopsPerSec ? (
+              rRelock = relockN > 0 ? sqrt(relockC * relockC + relockS * relockS) / relockN : 0.0;
+              rRelock >= confThresh ? (
+                theta = atan2(relockS, relockC);
+                cents = wrapCents(theta * RAD_TO_CENTS);
+                lockedCents = cents;
+                lockedA4 = REF_CENTER_HZ * exp(cents * CENTS_TO_EXP);
+              );
+              relockC = 0.0;
+              relockS = 0.0;
+              relockN = 0;
+              relockHops = 0;
+            );
+          );
+        );
+      );
+
+      applyLockDecision();
+    );
+  );
+);
+
+// --- Valores de respaldo de parametros ---
+targetHz <= 0 ? targetHz = 432.0;
+minDetectHz <= 0 ? minDetectHz = 435.0;
+maxDetectHz <= 0 ? maxDetectHz = 447.0;
+deadzoneHz <= 0 ? deadzoneHz = 2.0;
+confThresh <= 0 ? confThresh = 0.25;
+windowMs <= 0 ? windowMs = 38.0;
+
+// --- Constantes matematicas y DSP ---
+TAU = 2.0 * $pi;
+LN2 = log(2.0);
+INV_LN2 = 1.0 / LN2;
+CENTS_TO_RAD = TAU / 100.0;
+RAD_TO_CENTS = 100.0 / TAU;
+CENTS_TO_EXP = LN2 / 1200.0;
+
+FFT_SIZE = 8192;
+FFT_MASK = 8191;
+HALF_FFT = 4096;
+HOP_SIZE = 2048;
+RING_SIZE = 16384;
+RING_MASK = 16383;
+
+REF_CENTER_HZ = 438.0;
+MAX_PARTIALS = 32;
+BG_TAPS_SIDE = 13;
+BG_GUARD_BINS = 3;
+BAND_LO_HZ = 130.0;
+BAND_HI_HZ = 2400.0;
+
+SPLICE_MIN_DELAY = 4;
+SPLICE_SEARCH_FRACTION = 0.5;
+SPLICE_SEARCH_MAX_S = 0.040;
+SPLICE_CORR_S = 0.012;
+SPLICE_XFADE_S = 0.010;
+ENGAGE_FADE_S = 0.005;
+DISENGAGE_FADE_S = 0.015;
+
+STATE_BYPASS = 0;
+STATE_ACTIVE = 1;
+STATE_DISENGAGING = 2;
+
+// --- Mapa de memoria (fftBuf en 0..8191, nunca cruza frontera de 65536) ---
+fftBuf = 0;
+winBuf = 8192;
+monoRing = 16384;
+magBuf = 24576;
+bgBuf = 28672;
+partFreq = 28704;
+partWeight = 28736;
+bufL = 32768;
+bufR = 49152;
+bufM = 65536;
+
+// --- Precalculo de ventana Blackman-Harris de 4 terminos ---
+i = 0;
+loop(FFT_SIZE,
+  x = TAU * i / (FFT_SIZE - 1);
+  winBuf[i] = 0.35875 - 0.48829 * cos(x) + 0.14128 * cos(2.0 * x) - 0.01168 * cos(3.0 * x);
+  i += 1;
+);
+
+// --- Coeficientes dependientes de la frecuencia de muestreo ---
+sr = max(srate, 8000);
+binHz = sr / FFT_SIZE;
+loBin = max(ceil(BAND_LO_HZ / binHz), BG_TAPS_SIDE + BG_GUARD_BINS + 2);
+hiBin = min(floor(BAND_HI_HZ / binHz), HALF_FFT - BG_TAPS_SIDE - BG_GUARD_BINS - 2);
+magLo = loBin - BG_GUARD_BINS - BG_TAPS_SIDE;
+magHi = hiBin + BG_GUARD_BINS + BG_TAPS_SIDE;
+
+hopsPerSec = sr / HOP_SIZE;
+emaDecay = exp(-1.0 / (0.85 * hopsPerSec));
+ratioSmooth = 1.0 - exp(-1.0 / (0.12 * sr));
+envCoeff = 1.0 - exp(-1.0 / (0.010 * sr));
+slowEnvCoeff = 1.0 - exp(-1.0 / (0.400 * sr));
+
+// --- Inicializacion de buffers y estado ---
+memset(monoRing, 0, FFT_SIZE);
+memset(bufL, 0, RING_SIZE);
+memset(bufR, 0, RING_SIZE);
+memset(bufM, 0, RING_SIZE);
+
+monoWpos = 0;
+hopCounter = 0;
+hopEnergy = 0.0;
+partialsLen = 0;
+emaC = 0.0;
+emaS = 0.0;
+emaW = 0.0;
+rTime = 0.0;
+resetLockAccumulators();
+silenceHops = 0;
+musicHops = 0;
+nonMusicHops = 0;
+relockHops = 0;
+
+wpos = 0;
+state = STATE_BYPASS;
+delayA = SPLICE_MIN_DELAY;
+delayB = SPLICE_MIN_DELAY;
+xfadeRem = 0;
+xfadeTotal = 0;
+engageRem = 0;
+engageTotal = 0;
+disengageRem = 0;
+disengageTotal = 0;
+searching = 0;
+currentRatio = 1.0;
+targetRatio = 1.0;
+targetWet = 0.0;
+shortEnv = 0.0;
+slowEnv = 0.0;
+
+@sample
+inL = spl0;
+inR = spl1;
+mono = 0.5 * (inL + inR);
+
+// 1. Alimentar analizador mono
+monoRing[monoWpos] = mono;
+monoWpos = (monoWpos + 1) & FFT_MASK;
+hopEnergy += mono * mono;
+hopCounter += 1;
+
+hopCounter >= HOP_SIZE ? (
+  analyzeHop();
+  hopCounter = 0;
+  hopEnergy = 0.0;
+);
+
+// 2. Alimentar buffers circulares del pitch shifter siempre
+bufL[wpos] = inL;
+bufR[wpos] = inR;
+bufM[wpos] = mono;
+
+// Envolventes rapida (10 ms) y lenta (400 ms) para empalme oportunista relativo
+absMono = abs(mono);
+shortEnv += (absMono - shortEnv) * envCoeff;
+slowEnv += (absMono - slowEnv) * slowEnvCoeff;
+
+wantActive = (forceBypass < 0.5) && (targetWet > 0.5);
+
+state == STATE_BYPASS ? (
+  wantActive ? (
+    state = STATE_ACTIVE;
+    delayA = SPLICE_MIN_DELAY;
+    delayB = SPLICE_MIN_DELAY;
+    currentRatio = 1.0;
+    xfadeRem = 0;
+    searching = 0;
+    engageTotal = max(floor(ENGAGE_FADE_S * sr + 0.5), 1);
+    engageRem = engageTotal;
+  );
+  outL = inL;
+  outR = inR;
+) : state == STATE_ACTIVE ? (
+  !wantActive ? (
+    state = STATE_DISENGAGING;
+    searching = 0;
+    disengageTotal = max(floor(DISENGAGE_FADE_S * sr + 0.5), 1);
+    disengageRem = disengageTotal;
+  );
+
+  currentRatio += (targetRatio - currentRatio) * ratioSmooth;
+  inc = max(1.0 - currentRatio, 0.0);
+
+  winClamped = max(25.0, min(80.0, windowMs));
+  maxDelay = max(1000.0, min(6000.0, sr * winClamped * 0.001));
+
+  // Disparar busqueda WSOLA amortizada (regla de la octava + caida relativa al 75%)
+  (state == STATE_ACTIVE) && (xfadeRem == 0) && (searching == 0) ? (
+    inLocalDip = (shortEnv < slowEnv * 0.30) || (shortEnv < 0.002);
+    (delayA >= maxDelay) || ((delayA >= maxDelay * 0.75) && inLocalDip) ? (
+      sAnchorDelay = floor(max(delayA, SPLICE_MIN_DELAY));
+      sRoom = sAnchorDelay - (SPLICE_MIN_DELAY + 64);
+      sRoom >= 8 ? (
+        sSearchCeil = max(floor(SPLICE_SEARCH_MAX_S * sr + 0.5), 9);
+        sSearchLen = max(8, min(sSearchCeil, floor(sAnchorDelay * SPLICE_SEARCH_FRACTION)));
+        sMaxD = min(SPLICE_MIN_DELAY + sSearchLen, sRoom);
+        sMaxD > SPLICE_MIN_DELAY ? (
+          sAnchorWpos = wpos;
+          sCorrLen = max(floor(SPLICE_CORR_S * sr + 0.5), 8);
+          sBestD = SPLICE_MIN_DELAY;
+          sBestE = 1000000000000.0;
+          sCurD = SPLICE_MIN_DELAY;
+          searching = 1;
+        );
+      );
+    );
+  );
+
+  // Evaluar 8 candidatos por muestra para evitar picos de CPU en EEL2
+  (searching == 1) && (xfadeRem == 0) ? (
+    loop(8,
+      sCurD <= sMaxD ? (
+        e = spliceErr(sAnchorWpos, sAnchorDelay, sCurD, sCorrLen, 6);
+        e < sBestE ? (
+          sBestE = e;
+          sBestD = sCurD;
+        );
+        sCurD += 4;
+      );
+    );
+    sCurD > sMaxD ? (
+      fineLo = max(sBestD - 4, SPLICE_MIN_DELAY);
+      fineHi = min(sBestD + 4, sMaxD);
+      sBestE = 1000000000000.0;
+      fd = fineLo;
+      loop(fineHi - fineLo + 1,
+        e = spliceErr(sAnchorWpos, sAnchorDelay, fd, sCorrLen, 2);
+        e < sBestE ? (
+          sBestE = e;
+          sBestD = fd;
+        );
+        fd += 1;
+      );
+      jump = sAnchorDelay - sBestD;
+      delayB = max(delayA - jump, SPLICE_MIN_DELAY);
+      xfadeTotal = max(floor(SPLICE_XFADE_S * sr + 0.5), 32);
+      xfadeRem = xfadeTotal;
+      searching = 0;
+    );
+  );
+
+  // Lectura de salida: un solo cabezal el 99% del tiempo
+  xfadeRem == 0 ? (
+    delayA += inc;
+    readHermite(delayA);
+    wetL = hOutL;
+    wetR = hOutR;
+  ) : (
+    delayA += inc;
+    delayB += inc;
+    t = 1.0 - (xfadeRem / xfadeTotal);
+    alpha = 0.5 * (1.0 - cos($pi * t));
+    readHermite(delayA);
+    aL = hOutL; aR = hOutR;
+    readHermite(delayB);
+    wetL = (1.0 - alpha) * aL + alpha * hOutL;
+    wetR = (1.0 - alpha) * aR + alpha * hOutR;
+    xfadeRem -= 1;
+    xfadeRem <= 0 ? (
+      xfadeRem = 0;
+      delayA = delayB;
+    );
+  );
+
+  engageRem > 0 ? (
+    t = 1.0 - (engageRem / engageTotal);
+    alpha = 0.5 * (1.0 - cos($pi * t));
+    engageRem -= 1;
+    outL = inL + (wetL - inL) * alpha;
+    outR = inR + (wetR - inR) * alpha;
+  ) : (
+    outL = wetL;
+    outR = wetR;
+  );
+) : (
+  // STATE_DISENGAGING: vuelta suave de 15 ms a bypass bit a bit
+  currentRatio += (targetRatio - currentRatio) * ratioSmooth;
+  inc = max(1.0 - currentRatio, 0.0);
+  delayA += inc;
+
+  xfadeRem > 0 ? (
+    delayB += inc;
+    t = 1.0 - (xfadeRem / xfadeTotal);
+    alpha = 0.5 * (1.0 - cos($pi * t));
+    readHermite(delayA);
+    aL = hOutL; aR = hOutR;
+    readHermite(delayB);
+    wetL = (1.0 - alpha) * aL + alpha * hOutL;
+    wetR = (1.0 - alpha) * aR + alpha * hOutR;
+    xfadeRem -= 1;
+    xfadeRem <= 0 ? (
+      xfadeRem = 0;
+      delayA = delayB;
+    );
+  ) : (
+    readHermite(delayA);
+    wetL = hOutL;
+    wetR = hOutR;
+  );
+
+  t = 1.0 - (disengageRem / disengageTotal);
+  alpha = 1.0 - 0.5 * (1.0 - cos($pi * t));
+  disengageRem -= 1;
+
+  disengageRem <= 0 ? (
+    state = STATE_BYPASS;
+    xfadeRem = 0;
+    searching = 0;
+    delayA = SPLICE_MIN_DELAY;
+    delayB = SPLICE_MIN_DELAY;
+    currentRatio = 1.0;
+    outL = inL;
+    outR = inR;
+  ) : (
+    outL = wetL * alpha + inL * (1.0 - alpha);
+    outR = wetR * alpha + inR * (1.0 - alpha);
+  );
+);
+
+spl0 = outL;
+spl1 = outR;
+wpos = (wpos + 1) & RING_MASK;

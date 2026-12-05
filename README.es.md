@@ -93,6 +93,23 @@ Todo archivo que modifica lo respalda antes con un timestamp.
 
 Para sacarlo después, doble clic en `Uninstall-Auto432.cmd`.
 
+### Si preferís agregarlo a mano
+
+El instalador lo hace por vos, así que esto sólo hace falta si falló o si preferís hacerlo vos.
+Hay una trampa que conviene conocer.
+
+El campo **VST plugin** de Equalizer APO tiene un botón de buscar (`...`). **No va a encontrar este
+plugin.** Un plugin VST3 es una *carpeta*, y ese botón abre un selector de archivos. Pegá la ruta:
+
+```
+%LOCALAPPDATA%\Programs\Common\VST3\auto432.vst3
+```
+
+<img src="assets/eqapo-path-field.png" alt="Configuration Editor de Equalizer APO: el campo VST plugin resaltado con la ruta pegada y el botón de carpeta tachado" width="520">
+
+Si lo apretás igual, el campo queda vacío o apuntando a un archivo que no hace nada. Es la razón más
+común por la que el plugin "no aparece" en la lista.
+
 <details>
 <summary><b>Instalación manual</b> (si preferís hacerlo vos)</summary>
 
@@ -119,10 +136,7 @@ Para sacarlo después, doble clic en `Uninstall-Auto432.cmd`.
    C:\Users\<tu usuario>\AppData\Local\Programs\Common\VST3\auto432.vst3
    ```
 
-   <img src="assets/eqapo-path-field.png" alt="Configuration Editor de Equalizer APO: el campo VST plugin resaltado y el botón de carpeta tachado" width="500">
-
-   Ese botón abre un selector de *archivos*, y un bundle VST3 es una **carpeta**, así que no la
-   encuentra nunca. Es el paso donde casi todos se trabancan: pegá la ruta, no uses el botón.
+   Pegá la ruta; **no aprietes el botón de buscar** (ver [más arriba](#si-preferís-agregarlo-a-mano)).
 
 7. Guardá.
 

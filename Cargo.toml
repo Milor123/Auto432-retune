@@ -1,6 +1,6 @@
 [package]
 name = "auto432"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 description = "VST3 plugin that retunes music to 432 Hz, but only when the source is sharper than that"

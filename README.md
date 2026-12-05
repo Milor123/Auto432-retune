@@ -93,6 +93,23 @@ it modifies is backed up with a timestamp first.
 
 To remove it later, double-click `Uninstall-Auto432.cmd`.
 
+### If you add the plugin by hand
+
+The installer does this for you, so you only need this if it failed or you prefer to do it yourself.
+There is one trap worth knowing about.
+
+Equalizer APO's **VST plugin** field has a browse (`...`) button. **It will not find this plugin.**
+A VST3 plugin is a *folder*, and that button opens a file picker. Paste the path instead:
+
+```
+%LOCALAPPDATA%\Programs\Common\VST3\auto432.vst3
+```
+
+<img src="assets/eqapo-path-field.png" alt="Equalizer APO Configuration Editor: the VST plugin field highlighted with the folder path typed in, and the browse button crossed out" width="520">
+
+If you press it anyway, the field ends up empty or pointing at a file that does nothing. That is the
+single most common reason the plugin "does not appear" in the list.
+
 <details>
 <summary><b>Manual installation</b> (if you would rather do it yourself)</summary>
 
@@ -118,10 +135,7 @@ To remove it later, double-click `Uninstall-Auto432.cmd`.
    C:\Users\<your user>\AppData\Local\Programs\Common\VST3\auto432.vst3
    ```
 
-   <img src="assets/eqapo-path-field.png" alt="Equalizer APO Configuration Editor: the VST plugin field highlighted, with the folder button crossed out" width="500">
-
-   The browse button opens a *file* picker, and a VST3 bundle is a **folder**, so it cannot find it.
-   This is the step almost everyone gets stuck on: paste the path, don't browse.
+   Paste the path; **do not press the browse button** (see [above](#if-you-add-the-plugin-by-hand)).
 
 7. Save.
 
